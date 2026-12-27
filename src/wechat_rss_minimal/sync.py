@@ -69,6 +69,11 @@ def sync_account(
         on_cookie_updated=_on_cookie_updated,
     )
 
+    cover_name = str(cover.get("name") or "").strip()
+    if cover_name and (name == biz or name.startswith("公众号_")):
+        db.rename_account(biz, cover_name)
+        name = cover_name
+
     review_id = str(cover.get("reviewId") or cover.get("review_id") or "").strip()
     if not review_id:
         msg = "No latest article returned by WeRead cover API"

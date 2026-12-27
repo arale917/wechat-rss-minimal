@@ -107,7 +107,7 @@ def render_opml(
     for acc in accounts:
         if not acc.get("enabled", 1):
             continue
-        grouped[acc.get("category") or "essay"].append(acc)
+        grouped[acc.get("category") or "WeChat"].append(acc)
 
     lines = [
         '<?xml version="1.0" encoding="UTF-8"?>',

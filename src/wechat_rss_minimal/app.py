@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import hmac
 import logging
+import re
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from datetime import datetime, timedelta
@@ -33,8 +34,70 @@ from wechat_rss_minimal.weread_client import (
 
 logger = logging.getLogger(__name__)
 
-VALID_CATEGORIES = {"essay", "news_flash", "news_report"}
+DEFAULT_CATEGORY = "WeChat"
 MAX_BATCH_IMPORT_ITEMS = 50
+_SPLIT_TOKEN_RE = re.compile(r"[\s\u3000,;；、]+")
+
+
+def _normalize_category(raw: str | None, fallback: str = DEFAULT_CATEGORY) -> str:
+    val = (raw or "").strip() or fallback
+    if len(val) > 64 or any(ord(ch) < 32 for ch in val):
+        raise ValueError("分类名称无效（长度不能超过 64 且不能包含控制字符）")
+    return val
+
+
+def _looks_like_source_token(token: str) -> bool:
+    t = token.strip()
+    if not t:
+        return False
+    if t.startswith(("http://", "https://")):
+        return True
+    try:
+        biz_to_mp_wxs(t)
+        return True
+    except ValueError:
+        return False
+
+
+def _parse_batch_entries(raw_text: str, default_category: str) -> list[dict[str, str]]:
+    """Parse newline- or whitespace-separated URLs/__biz, plus optional CSV `source,name[,cat]`."""
+    entries: list[dict[str, str]] = []
+    for raw_line in raw_text.splitlines():
+        line = raw_line.strip()
+        if not line or line.startswith("#"):
+            continue
+
+        if "," in line:
+            parts = [p.strip() for p in line.split(",")]
+            first = parts[0]
+            second = parts[1] if len(parts) > 1 else ""
+            # Treat as `source,name[,category]` when first is a single token and second is a name.
+            if (
+                first
+                and not re.search(r"\s", first)
+                and second
+                and not _looks_like_source_token(second)
+            ):
+                entries.append(
+                    {
+                        "source": first,
+                        "name": second,
+                        "category": parts[2] if len(parts) > 2 and parts[2] else default_category,
+                    }
+                )
+                continue
+
+        for token in _SPLIT_TOKEN_RE.split(line):
+            cleaned = token.strip()
+            if cleaned:
+                entries.append(
+                    {
+                        "source": cleaned,
+                        "name": "",
+                        "category": default_category,
+                    }
+                )
+    return entries
 
 
 class AuthUpdatePayload(BaseModel):
@@ -48,13 +111,17 @@ class AccountCheckPayload(BaseModel):
 class AccountCreatePayload(BaseModel):
     biz: str
     name: str
-    category: str = "essay"
+    category: str = DEFAULT_CATEGORY
     sync_now: bool = False
+
+
+class AccountRenamePayload(BaseModel):
+    name: str
 
 
 class AccountBatchImportPayload(BaseModel):
     lines: str
-    default_category: str = "essay"
+    default_category: str = DEFAULT_CATEGORY
 
 
 def _seconds_until_next_sync_time(
@@ -321,14 +388,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     async def create_account(payload: AccountCreatePayload) -> dict[str, Any]:
         biz = payload.biz.strip()
         name = payload.name.strip()
-        category = payload.category.strip() or "essay"
         if not name:
             raise HTTPException(status_code=400, detail="公众号名称不能为空")
-        if category not in VALID_CATEGORIES:
-            raise HTTPException(
-                status_code=400,
-                detail=f"无效分类 {category!r}，可选：{', '.join(sorted(VALID_CATEGORIES))}",
-            )
+        try:
+            category = _normalize_category(payload.category)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
         try:
             biz_to_mp_wxs(biz)
             slug = biz_to_slug(biz)
@@ -363,28 +428,38 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             "sync_result": sync_result,
         }
 
+    @app.patch("/admin/accounts/{slug}", dependencies=[Depends(require_admin)])
+    def rename_account_endpoint(slug: str, payload: AccountRenamePayload) -> dict[str, Any]:
+        new_name = payload.name.strip()
+        if not new_name:
+            raise HTTPException(status_code=400, detail="公众号名称不能为空")
+        if len(new_name) > 80:
+            raise HTTPException(status_code=400, detail="公众号名称不能超过 80 个字符")
+        existing = db.get_account_by_slug(slug)
+        if existing is None:
+            raise HTTPException(status_code=404, detail="公众号不存在")
+        updated = db.rename_account(existing["biz"], new_name)
+        assert updated is not None
+        ok_articles = db.list_ok_articles(existing["biz"], limit=cfg.max_feed_items)
+        updated["article_count"] = len(ok_articles)
+        return {"account": _format_account(updated)}
+
     @app.post("/admin/accounts/batch", dependencies=[Depends(require_admin)])
     def batch_import_accounts(payload: AccountBatchImportPayload) -> dict[str, Any]:
-        default_cat = payload.default_category.strip() or "essay"
-        if default_cat not in VALID_CATEGORIES:
-            raise HTTPException(
-                status_code=400,
-                detail=f"无效分类 {default_cat!r}，可选：{', '.join(sorted(VALID_CATEGORIES))}",
-            )
+        try:
+            default_cat = _normalize_category(payload.default_category)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
 
-        raw_lines = [
-            ln.strip()
-            for ln in payload.lines.splitlines()
-            if ln.strip() and not ln.strip().startswith("#")
-        ]
-        if not raw_lines:
+        entries = _parse_batch_entries(payload.lines, default_cat)
+        if not entries:
             raise HTTPException(status_code=400, detail="请至少输入 1 条有效链接或 __biz")
-        if len(raw_lines) > MAX_BATCH_IMPORT_ITEMS:
+        if len(entries) > MAX_BATCH_IMPORT_ITEMS:
             raise HTTPException(
                 status_code=400,
                 detail=(
-                    f"单次批量导入最多支持 {MAX_BATCH_IMPORT_ITEMS} 条，"
-                    f"当前共 {len(raw_lines)} 条，请分批提交"
+                    f"单次最多支持 {MAX_BATCH_IMPORT_ITEMS} 条，"
+                    f"当前共 {len(entries)} 条，请分批提交"
                 ),
             )
 
@@ -396,18 +471,18 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         error_count = 0
 
         with httpx.Client(trust_env=False) as http_client:
-            for idx, line in enumerate(raw_lines, start=1):
-                parts = [p.strip() for p in line.split(",")]
-                source = parts[0]
-                explicit_name = parts[1] if len(parts) > 1 and parts[1] else ""
-                row_cat = parts[2] if len(parts) > 2 and parts[2] else default_cat
-                if row_cat not in VALID_CATEGORIES:
+            for idx, entry in enumerate(entries, start=1):
+                source = entry["source"]
+                explicit_name = entry["name"]
+                try:
+                    row_cat = _normalize_category(entry["category"], default_cat)
+                except ValueError as exc:
                     results.append(
                         {
                             "line": idx,
                             "input": source,
                             "status": "error",
-                            "error": f"无效分类 {row_cat!r}",
+                            "error": str(exc),
                         }
                     )
                     error_count += 1
@@ -468,13 +543,16 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 existing = db.get_account_by_biz(biz)
                 if existing is not None:
                     existed_count += 1
-                    valid_accounts.append(existing)
+                    ok_articles = db.list_ok_articles(biz, limit=cfg.max_feed_items)
+                    existing_with_count = dict(existing)
+                    existing_with_count["article_count"] = len(ok_articles)
+                    valid_accounts.append(existing_with_count)
                     results.append(
                         {
                             "line": idx,
                             "input": source,
                             "status": "existed",
-                            "account": _format_account(existing),
+                            "account": _format_account(existing_with_count),
                         }
                     )
                     continue
@@ -483,6 +561,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 created_acc = db.upsert_account(
                     biz=biz, slug=slug, name=final_name, category=row_cat
                 )
+                created_acc["article_count"] = 0
                 created_count += 1
                 valid_accounts.append(created_acc)
                 results.append(
@@ -504,7 +583,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             else ""
         )
         return {
-            "total": len(raw_lines),
+            "total": len(entries),
             "created_count": created_count,
             "existed_count": existed_count,
             "error_count": error_count,
@@ -558,7 +637,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 _, updated_keys = await asyncio.to_thread(
                     client.refresh_session,
                     cookie=auth["cookie"],
-                    on_cookie_update=db.update_auth_cookie,
+                    on_cookie_updated=db.update_auth_cookie,
                 )
         except Exception as exc:
             raise HTTPException(status_code=502, detail=f"续期失败：{exc}") from exc

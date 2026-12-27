@@ -188,7 +188,7 @@ def auth_refresh(verbose: bool = typer.Option(False, "--verbose", "-v")) -> None
 @app.command("import")
 def import_accounts(
     file: Path = typer.Argument(..., exists=True, dir_okay=False, help="Text or CSV file."),
-    category: str = typer.Option("essay", help="Default Miniflux category."),
+    category: str = typer.Option("WeChat", help="Default OPML/reader category."),
     dry_run: bool = typer.Option(False, "--dry-run", help="Preview only; do not write to DB."),
     verbose: bool = typer.Option(False, "--verbose", "-v"),
 ) -> None:
@@ -387,7 +387,7 @@ def sync_miniflux(
             if feed_url in existing_urls:
                 typer.echo(f"[SKIP] already subscribed: {acc['name']} ({feed_url})")
                 continue
-            cat_name = acc.get("category") or "essay"
+            cat_name = acc.get("category") or "WeChat"
             cat_id = categories.get(cat_name)
             if cat_id is None:
                 typer.echo(

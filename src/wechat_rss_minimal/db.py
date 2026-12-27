@@ -12,7 +12,7 @@ CREATE TABLE IF NOT EXISTS accounts (
     biz TEXT PRIMARY KEY,
     slug TEXT UNIQUE NOT NULL,
     name TEXT NOT NULL,
-    category TEXT NOT NULL DEFAULT 'essay',
+    category TEXT NOT NULL DEFAULT 'WeChat',
     enabled INTEGER NOT NULL DEFAULT 1,
     last_synced_at INTEGER,
     last_error TEXT,
@@ -89,7 +89,7 @@ class Database:
         biz: str,
         slug: str,
         name: str,
-        category: str = "essay",
+        category: str = "WeChat",
         enabled: bool = True,
     ) -> dict[str, Any]:
         now = _now_ts()
@@ -129,6 +129,18 @@ class Database:
 
     def get_account_by_biz(self, biz: str) -> dict[str, Any] | None:
         with self.connect() as conn:
+            row = conn.execute("SELECT * FROM accounts WHERE biz = ?", (biz,)).fetchone()
+            return dict(row) if row else None
+
+    def rename_account(self, biz: str, name: str) -> dict[str, Any] | None:
+        cleaned = name.strip()
+        if not cleaned:
+            return None
+        with self.connect() as conn:
+            conn.execute(
+                "UPDATE accounts SET name = ? WHERE biz = ?",
+                (cleaned, biz),
+            )
             row = conn.execute("SELECT * FROM accounts WHERE biz = ?", (biz,)).fetchone()
             return dict(row) if row else None
 

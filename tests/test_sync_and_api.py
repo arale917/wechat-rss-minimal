@@ -234,34 +234,103 @@ def test_admin_ui_and_account_check_create_flow(tmp_path: Path):
         assert st2_json["has_wr_rt"] is True
         assert "secret_abc" not in str(st2_json)
 
-        # 7. Batch import (dedups existing, creates new, returns valid OPML)
-        batch_lines = "\n".join(
-            [
-                "MzA4NDEzNTMyMA==,重复测试,essay",
-                "https://mp.weixin.qq.com/s?__biz=MzI1OTAwNDc1MA==&mid=1&idx=1&sn=x,新公众号A,news_flash",
-            ]
+        # 7. Batch import supports space-separated, newline-separated, and CSV lines,
+        #    with universal default category "WeChat" and custom categories allowed.
+        batch_lines = (
+            "MzA4NDEzNTMyMA== https://mp.weixin.qq.com/s?__biz=MzI1OTAwNDc1MA==&mid=1&idx=1&sn=x\n"
+            "MzA5NTQ0NjU3Mw==,自定义名称号,科技"
         )
         b_ok = client.post(
             "/admin/accounts/batch",
-            json={"lines": batch_lines, "default_category": "essay"},
+            json={"lines": batch_lines},
             headers=headers,
         )
         assert b_ok.status_code == 200
         bd = b_ok.json()
-        assert bd["created_count"] == 1
+        assert bd["total"] == 3
+        assert bd["created_count"] == 2
         assert bd["existed_count"] == 1
         assert bd["error_count"] == 0
         assert "<opml" in bd["batch_opml_xml"]
-        assert "新公众号A" in bd["batch_opml_xml"]
+        assert "自定义名称号" in bd["batch_opml_xml"]
+        assert 'title="WeChat"' in bd["batch_opml_xml"]
+        assert 'title="科技"' in bd["batch_opml_xml"]
 
-        # 8. Batch import > 50 items rejected with 400
-        too_many = "\n".join(["MzA4NDEzNTMyMA==" for _ in range(51)])
+        # 8. Rename account via PATCH /admin/accounts/{slug}
+        ren = client.patch(
+            "/admin/accounts/MzI1OTAwNDc1MA",
+            json={"name": "新名字测试号"},
+            headers=headers,
+        )
+        assert ren.status_code == 200
+        assert ren.json()["account"]["name"] == "新名字测试号"
+        missing_ren = client.patch(
+            "/admin/accounts/nonexistent",
+            json={"name": "x"},
+            headers=headers,
+        )
+        assert missing_ren.status_code == 404
+
+        # 9. Batch import > 50 items rejected with 400
+        too_many = " ".join(["MzA4NDEzNTMyMA==" for _ in range(51)])
         b_err = client.post(
             "/admin/accounts/batch",
-            json={"lines": too_many, "default_category": "essay"},
+            json={"lines": too_many},
             headers=headers,
         )
         assert b_err.status_code == 400
+
+
+@respx.mock
+def test_auth_refresh_endpoint_and_auto_rename_from_cover(tmp_path: Path):
+    settings = _make_settings(tmp_path, admin_token="secret-refresh-token")
+    headers = {"X-Admin-Token": "secret-refresh-token"}
+    db = Database(settings.db_path)
+    db.set_auth("wr_vid=1001; wr_skey=old_key; wr_rt=rt1")
+    db.upsert_account("MzA4NDEzNTMyMA==", "MzA4NDEzNTMyMA", "公众号_MzA4NDEz")
+
+    respx.get(WEREAD_RENEWAL_URL).mock(
+        return_value=httpx.Response(
+            200,
+            headers=[("Set-Cookie", "wr_skey=renewed_key_99; Path=/; HttpOnly")],
+            text="<html>shelf</html>",
+        )
+    )
+    respx.get(WEREAD_COVER_URL).mock(
+        return_value=httpx.Response(
+            200,
+            json={
+                "name": "真实公众号名",
+                "reviewId": "r_auto_rename_1",
+                "title": "自动改名测试文",
+                "url": "https://mp.weixin.qq.com/s/auto_rename_1",
+            },
+        )
+    )
+    respx.get(WEREAD_CONTENT_URL).mock(
+        return_value=httpx.Response(
+            200,
+            headers={"Content-Type": "text/html; charset=utf-8"},
+            text=(
+                '<html><script>var ct="1735056000";</script>'
+                '<body><div id="js_content"><p>正文</p></div></body></html>'
+            ),
+        )
+    )
+
+    with TestClient(create_app(settings)) as client:
+        ref = client.post("/admin/auth/refresh", headers=headers)
+        assert ref.status_code == 200
+        assert "wr_skey" in ref.json()["refreshed_keys"]
+        assert "wr_skey=renewed_key_99" in db.get_auth()["cookie"]
+
+        sync_resp = client.post("/admin/sync?slug=MzA4NDEzNTMyMA", headers=headers)
+        assert sync_resp.status_code == 200
+        assert sync_resp.json()["status"] == "ok"
+
+    updated = db.get_account_by_slug("MzA4NDEzNTMyMA")
+    assert updated is not None
+    assert updated["name"] == "真实公众号名"
 
 
 def test_sync_times_parsing_and_next_run_calculation(tmp_path: Path):
