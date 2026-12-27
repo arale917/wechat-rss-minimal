@@ -22,6 +22,9 @@ class Settings(BaseSettings):
 
     enable_scheduler: bool = True
     sync_interval_hours: float = 6.0
+    # Optional comma-separated daily sync times in Asia/Shanghai (e.g. "12:00,00:00").
+    # When set, overrides sync_interval_hours.
+    sync_times: str = ""
     # WeRead /api/mp/cover incremental mode returns the latest 1 article per account.
     max_articles_per_sync: int = 1
     max_feed_items: int = 50
@@ -48,3 +51,24 @@ class Settings(BaseSettings):
         if url.endswith("/v1"):
             url = url[:-3].rstrip("/")
         return url
+
+    def parsed_sync_times(self) -> list[tuple[int, int]]:
+        """Parse SYNC_TIMES (e.g. '12:00,00:00' or '24:00') into sorted unique (hour, minute)."""
+        raw = self.sync_times.strip()
+        if not raw:
+            return []
+        result: set[tuple[int, int]] = set()
+        for part in raw.split(","):
+            item = part.strip()
+            if not item:
+                continue
+            pieces = item.split(":")
+            if len(pieces) != 2 or not pieces[0].isdigit() or not pieces[1].isdigit():
+                raise ValueError(f"Invalid SYNC_TIMES entry {item!r}; expected HH:MM")
+            hour, minute = int(pieces[0]), int(pieces[1])
+            if hour == 24 and minute == 0:
+                hour = 0
+            if not (0 <= hour <= 23 and 0 <= minute <= 59):
+                raise ValueError(f"Invalid SYNC_TIMES entry {item!r}; out of range")
+            result.add((hour, minute))
+        return sorted(result)

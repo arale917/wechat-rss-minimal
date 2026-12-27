@@ -262,3 +262,34 @@ def test_admin_ui_and_account_check_create_flow(tmp_path: Path):
             headers=headers,
         )
         assert b_err.status_code == 400
+
+
+def test_sync_times_parsing_and_next_run_calculation(tmp_path: Path):
+    from datetime import datetime
+
+    import pytest
+
+    from wechat_rss_minimal.app import _seconds_until_next_sync_time
+    from wechat_rss_minimal.config import TZ_SHANGHAI, Settings
+
+    cfg = Settings(db_path=str(tmp_path / "t.db"), sync_times="12:00, 24:00, 00:00")
+    times = cfg.parsed_sync_times()
+    assert times == [(0, 0), (12, 0)]
+
+    # At 10:30 -> next is today 12:00 (5400s)
+    wait1, next1 = _seconds_until_next_sync_time(
+        times, now=datetime(2026, 12, 27, 10, 30, 0, tzinfo=TZ_SHANGHAI)
+    )
+    assert next1 == datetime(2026, 12, 27, 12, 0, 0, tzinfo=TZ_SHANGHAI)
+    assert wait1 == 5400.0
+
+    # At 12:00:00 -> next is tomorrow 00:00 (12h = 43200s)
+    wait2, next2 = _seconds_until_next_sync_time(
+        times, now=datetime(2026, 12, 27, 12, 0, 0, tzinfo=TZ_SHANGHAI)
+    )
+    assert next2 == datetime(2026, 12, 28, 0, 0, 0, tzinfo=TZ_SHANGHAI)
+    assert wait2 == 43200.0
+
+    bad = Settings(db_path=str(tmp_path / "t.db"), sync_times="25:99")
+    with pytest.raises(ValueError, match="Invalid SYNC_TIMES"):
+        bad.parsed_sync_times()

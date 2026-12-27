@@ -5,6 +5,7 @@ import hmac
 import logging
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from datetime import datetime, timedelta
 from email.utils import formatdate, parsedate_to_datetime
 from typing import Any
 
@@ -14,7 +15,7 @@ from fastapi.responses import HTMLResponse, JSONResponse
 from pydantic import BaseModel
 
 from wechat_rss_minimal.admin_ui import ADMIN_UI_HTML
-from wechat_rss_minimal.config import Settings
+from wechat_rss_minimal.config import TZ_SHANGHAI, Settings
 from wechat_rss_minimal.db import Database
 from wechat_rss_minimal.rss import compute_feed_etag, render_opml, render_rss
 from wechat_rss_minimal.sync import sync_all
@@ -56,12 +57,57 @@ class AccountBatchImportPayload(BaseModel):
     default_category: str = "essay"
 
 
+def _seconds_until_next_sync_time(
+    times: list[tuple[int, int]],
+    now: datetime | None = None,
+) -> tuple[float, datetime]:
+    """Return (wait_seconds, next_run_dt) in Asia/Shanghai strictly after `now`."""
+    current = (now or datetime.now(TZ_SHANGHAI)).astimezone(TZ_SHANGHAI)
+    candidates: list[datetime] = []
+    for day_offset in (0, 1):
+        base_day = current.date() + timedelta(days=day_offset)
+        for hour, minute in times:
+            dt = datetime(
+                base_day.year,
+                base_day.month,
+                base_day.day,
+                hour,
+                minute,
+                0,
+                tzinfo=TZ_SHANGHAI,
+            )
+            if dt > current:
+                candidates.append(dt)
+    next_run = min(candidates)
+    wait_seconds = max(1.0, (next_run - current).total_seconds())
+    return wait_seconds, next_run
+
+
 async def _scheduler_loop(db: Database, settings: Settings, stop_event: asyncio.Event) -> None:
+    fixed_times = settings.parsed_sync_times()
     interval_seconds = max(60.0, settings.sync_interval_hours * 3600.0)
-    logger.info("Background sync scheduler enabled (interval=%.1fh)", settings.sync_interval_hours)
+    if fixed_times:
+        labels = ", ".join(f"{h:02d}:{m:02d}" for h, m in fixed_times)
+        logger.info("Background sync scheduler enabled (daily Asia/Shanghai times: %s)", labels)
+    else:
+        logger.info(
+            "Background sync scheduler enabled (interval=%.1fh)",
+            settings.sync_interval_hours,
+        )
+
     while not stop_event.is_set():
+        if fixed_times:
+            wait_seconds, next_run = _seconds_until_next_sync_time(fixed_times)
+            logger.info(
+                "Next scheduled sync at %s (in %.0fs)",
+                next_run.strftime("%Y-%m-%d %H:%M:%S %z"),
+                wait_seconds,
+            )
+        else:
+            wait_seconds = interval_seconds
+
         try:
-            await asyncio.wait_for(stop_event.wait(), timeout=interval_seconds)
+            await asyncio.wait_for(stop_event.wait(), timeout=wait_seconds)
             break
         except TimeoutError:
             pass
