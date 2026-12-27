@@ -1,50 +1,115 @@
+<div align="center">
+
 # wechat-rss-minimal
 
-极简、低攻击面的微信公众号转全文 RSS 2.0 / OPML 2.0 自托管服务。
+**极简、稳定的微信公众号转全文 RSS 2.0 / OPML 2.0 自托管服务**
 
-直连微信读书 Web（`weread.qq.com`）抓取最新文章并清洗为干净的全文 HTML，零第三方中转、零浏览器依赖（无 Playwright / Chromium），专为 **Miniflux** 等自建 RSS 阅读器设计。
+直连微信读书 Web（`weread.qq.com`），零第三方中转、零浏览器依赖、全程网页操作的极简管理台。<br/>
+一条命令或一键云端部署，3 分钟把微信公众号稳定接进你的 RSS 阅读器。
 
-## 特性
+[![Status](https://img.shields.io/badge/2026.12-实测可用-2ea44f)](#为什么选它)
+[![Docker](https://img.shields.io/badge/docker-amd64%20%7C%20arm64-2496ED?logo=docker&logoColor=white)](https://github.com/arale917/wechat-rss-minimal/pkgs/container/wechat-rss-minimal)
+[![Python](https://img.shields.io/badge/python-3.12+-3776AB?logo=python&logoColor=white)](#本地开发与参与贡献)
+[![License](https://img.shields.io/github/license/arale917/wechat-rss-minimal)](./LICENSE)
 
-- **直连零中转**：仅与 `weread.qq.com` 通信，不经过任何第三方中转服务器，Cookie 仅存在本地 SQLite。
-- **全文输出 & 规范链接**：提取 `#js_content` 正文、还原 `data-src` 图片并添加 `referrerpolicy="no-referrer"`，输出规范化 `mp.weixin.qq.com` 原文链接与真实发布时间（`+0800`）。
-- **免搜索频控导入**：直接粘贴公众号文章链接（推荐含 `__biz=` 的长链）或 `__biz` 即可导入；内置单页管理界面 `/admin/ui` 支持 **Cookie 网页更新**、**单个查重生成 RSS**、以及 **批量导入（每批最多 50 个）并导出 OPML**。
-- **只读缓存 & 显式熔断**：RSS/OPML 端点只读本地 SQLite（支持 `ETag` / `304`），阅读器轮询绝不触发上游请求；Cookie 过期或触发限流时立即熔断，`GET /health` 返回 `503`。
-- **默认安全**：容器非 root 运行、默认仅绑定 `127.0.0.1:8090`、不配置 `ADMIN_TOKEN` 时自动禁用 `/admin/*`、日志屏蔽 Cookie / `Set-Cookie`。
+[快速开始](#快速开始) · [为什么选它](#为什么选它) · [使用方式](#使用方式) · [Roadmap](#roadmap) · [参与贡献](#本地开发与参与贡献)
 
-## 工作原理与已知限制
+</div>
 
-- 本项目将公众号 `__biz` 映射为微信读书 `MP_WXS_<数字>`，通过 **Cover 增量模式**（`/api/mp/cover` + `/web/mp/content`）定时拉取最新文章并自动解析 `Set-Cookie` 续期会话。
-- **单次仅抓最新 1 篇**：不支持批量回溯历史文章；若一次推送含多条，通常仅捕获最新主条，依靠定时任务持续累积。
-- **Cookie 保活**：`wr_skey` 自动续期，当长期凭证（`wr_rt`）失效时需重新登录更新 Cookie；建议优先使用微信小号登录微信读书。
+<div align="center">
+  <img src="./assets/admin-ui.png" alt="wechat-rss-minimal 管理界面" width="760" />
+</div>
+
+---
+
+## 为什么选它？
+
+微信生态封闭，大量老旧开源方案已因接口失效、验证码或中转停服而不可用。本项目是 **2026 年 12 月从零设计的极简新方案**，核心思路是**用克制换稳定**：
+
+| 维度 | 常见老方案 / 重量级方案 | wechat-rss-minimal |
+|---|---|---|
+| **可用性与链路** | 依赖第三方中转或搜狗微信，易失效 | **直连 `weread.qq.com`**，零第三方中转，2026.12 实测稳定 |
+| **部署与资源** | 需 MySQL + 独立前端，或无头浏览器（高内存） | **纯 Python 单容器 + SQLite**，无 Playwright / Chromium，支持 Docker / Railway / `uvx` |
+| **上手难度** | 配置繁琐、换 Cookie 要进容器敲命令 | **极简单页 `/admin/ui`**，Cookie 更新、查重、批量导入、导 OPML 全在网页完成 |
+| **阅读器友好** | 轮询可能直接触发上游抓取或静默报错 | **只读本地缓存（`ETag`/`304`）**，异常/过期显式熔断（`503`） |
+| **历史文章抓取** | 暴力翻页拉历史，极易触发微信风控 | **仅抓最新 1 篇并定时持续累积**，大幅降低风控概率 |
+
+### 核心特性
+
+- **全文输出 & 干净排版**：自动提取 `#js_content` 正文、还原图片 `data-src` 并加 `referrerpolicy="no-referrer"`，输出规范 `mp.weixin.qq.com` 原文链接与真实发布时间（`+0800`）。
+- **免搜索频控，全程网页管理**：直接粘贴公众号文章链接（推荐含 `__biz=` 的长链）或 `__biz` 即可导入；内置 `/admin/ui` 支持 **Cookie 网页更新与续期**、**单号查重生成 RSS**、**批量导入（每批最多 50 个）并导出 OPML**。
+- **适配主流阅读器**：输出标准 RSS 2.0 与按分类分组的 OPML 2.0，开箱适配 Miniflux、FreshRSS、Follow、NetNewsWire 等。
+- **默认安全**：容器非 root 运行、默认仅绑定 `127.0.0.1:8090`、未设 `ADMIN_TOKEN` 时自动禁用 `/admin/*`、日志自动脱敏 Cookie。
+
+### 设计取舍与已知限制（请先了解）
+
+> **仅追踪最新更新，不支持回溯历史文章**：
+> 本项目通过微信读书 Cover 增量模式定时拉取每个公众号最新 1 篇文章（若单次推送多条，通常捕获最新主条），并保存在本地 SQLite 持续累积。
+> - 如果你想**一次性导出某公众号过去几年的全部旧文**，本项目不适合你；
+> - 如果你只想在 RSS 阅读器里**低风控、低内存、长期稳定地追更**，它刚好够用。
+>
+> **Cookie 保活**：`wr_skey` 会自动解析响应 `Set-Cookie` 续期；当长期凭证 `wr_rt` 失效时，`/health` 会返回 `503` 提醒，直接在 `/admin/ui` 粘贴新 Cookie 即可恢复（建议优先使用微信小号登录微信读书）。
 
 ---
 
 ## 快速开始
 
-### 方式一：Docker Compose（NAS / 服务器推荐）
+提供 4 种启动方式，按你的环境选最顺手的一种即可：
 
-1. 准备配置目录并编辑 `.env`：
+### 方式一：单条 Docker 命令（最快，推荐）
+
+预构建镜像已发布至 GHCR，同时支持 `linux/amd64` 与 `linux/arm64`（VPS / NAS / 树莓派均可直接运行）：
+
+```bash
+docker run -d --name wechat-rss-minimal \
+  -p 127.0.0.1:8090:8090 \
+  -e ADMIN_TOKEN=change-me \
+  -v $(pwd)/data:/app/data \
+  ghcr.io/arale917/wechat-rss-minimal:latest
+```
+
+> 默认已内置 `0.0.0.0:8090` 监听、`FEED_BASE_URL=http://127.0.0.1:8090` 和 `SYNC_INTERVAL_HOURS=6`；如需自定义，追加 `-e KEY=VALUE` 即可（完整变量见 [`.env.example`](./.env.example)）。
+
+### 方式二：零服务器云端一键部署（Railway / Zeabur）
+
+[![Deploy on Railway](https://railway.com/button.svg)](https://railway.app/new/template?template=https://github.com/arale917/wechat-rss-minimal&envs=ADMIN_TOKEN,FEED_BASE_URL)
+
+- **Zeabur**：在 [Zeabur 控制台](https://zeabur.com/)选择「从 GitHub 仓库部署」并导入 `arale917/wechat-rss-minimal`（自动识别 `Dockerfile`）。
+
+> **云端部署提醒**：
+> 1. 务必挂载持久化卷到 `/app/data`（保存 SQLite 数据库与续期后的 Cookie）；
+> 2. 在环境变量中设置 `ADMIN_TOKEN` 与 `FEED_BASE_URL=https://<你的云端域名>`；
+> 3. 部署完成后直接访问 `https://<你的云端域名>/admin/ui` 完成 Cookie 配置与公众号导入，无需 SSH 进容器。
+
+### 方式三：无 Docker 本地运行（`uvx` / `pip`）
+
+需 Python 3.12+，一行直接启动：
+
+```bash
+# 使用 uvx（免手动建虚拟环境）
+ADMIN_TOKEN=change-me uvx wechat-rss-minimal serve
+
+# 或通过 pip 安装
+pip install wechat-rss-minimal
+ADMIN_TOKEN=change-me wechat-rss serve
+```
+
+### 方式四：Docker Compose（适合 NAS / 长期运维）
+
+<details>
+<summary>展开查看 Docker Compose 配置与启动命令</summary>
+
+**1. 准备目录与配置**
 
 ```bash
 mkdir -p wechat-rss-minimal/data && cd wechat-rss-minimal
+curl -fsSLO https://raw.githubusercontent.com/arale917/wechat-rss-minimal/main/.env.example
 cp .env.example .env
 ```
 
-常用环境变量：
+按需编辑 `.env`（常用项：`FEED_BASE_URL`、`ADMIN_TOKEN`、`SYNC_INTERVAL_HOURS`）。
 
-```dotenv
-# Miniflux 访问本服务的地址（同 Docker 网络填容器名，如 http://wechat-rss-minimal:8090）
-FEED_BASE_URL=http://127.0.0.1:8090
-
-# 开启 /admin/ui 和 /admin/* 管理接口时设置一个强密码；留空则完全禁用管理接口
-ADMIN_TOKEN=change-me-to-a-strong-token
-
-# 定时抓取间隔（小时）
-SYNC_INTERVAL_HOURS=6
-```
-
-2. 使用预构建多架构镜像（支持 `linux/amd64` / `linux/arm64`）：
+**2. 创建 `docker-compose.yml` 并启动**
 
 ```yaml
 services:
@@ -60,87 +125,89 @@ services:
       - ./data:/app/data
 ```
 
-启动与更新：
-
 ```bash
 docker compose up -d
 # 后续更新到最新版本
 docker compose pull && docker compose up -d
 ```
 
-### 方式二：云端部署（Railway / Zeabur）
-
-[![Deploy on Railway](https://railway.com/button.svg)](https://railway.app/new/template?template=https://github.com/arale917/wechat-rss-minimal&envs=ADMIN_TOKEN,FEED_BASE_URL)
-
-- **Zeabur**：在 [Zeabur 控制台](https://zeabur.com/)选择「从 GitHub 仓库部署」并导入 `arale917/wechat-rss-minimal`（自动识别 `Dockerfile`）。
-
-> **云端部署提醒**：
-> 1. 请务必挂载持久化卷到 `/app/data`（保存 SQLite 数据库与续期后的 Cookie）；
-> 2. 在环境变量中设置 `ADMIN_TOKEN` 与 `FEED_BASE_URL=https://<你的云端域名>`；
-> 3. 部署完成后直接访问 `https://<你的云端域名>/admin/ui` 在网页中填入微信读书 Cookie 并导入公众号，无需 SSH 进容器。
-
-### 方式三：PyPI / 本地安装
-
-```bash
-# 直接运行（需 Python 3.12+）
-pip install wechat-rss-minimal
-# 或使用 uvx
-uvx wechat-rss-minimal serve
-```
+</details>
 
 ---
 
-## 配置微信读书 Cookie 与导入公众号
+## 使用方式
 
 ### 1. 获取微信读书 Cookie
 
-浏览器登录 [weread.qq.com](https://weread.qq.com/)，打开 DevTools → Network，复制任意 `weread.qq.com` 请求头中的完整 `Cookie`（需包含 `wr_vid`、`wr_skey`，最好含 `wr_rt`）。
+浏览器登录 [weread.qq.com](https://weread.qq.com/)，打开 DevTools → Network，复制任意 `weread.qq.com` 请求头中的完整 `Cookie`（需含 `wr_vid`、`wr_skey`，建议含 `wr_rt`）。
 
-### 2. 通过内置管理页操作（推荐）
+### 2. 打开网页管理台完成配置（推荐，全程免终端）
 
-在 `.env` 配置 `ADMIN_TOKEN` 后打开 `http://127.0.0.1:8090/admin/ui`：
+浏览器访问 `http://127.0.0.1:8090/admin/ui`（云端部署访问 `https://<你的域名>/admin/ui`）：
+
 1. 顶部输入 `ADMIN_TOKEN` 点击「连接」；
-2. 在「微信读书登录态」卡片粘贴 Cookie 保存（后续也可在此查看状态或一键触发续期）；
-3. **单个查重导入**：粘贴文章链接或 `__biz` → 查重 → 一键生成并复制 RSS 链接；
-4. **批量导入（每批最多 50 个）**：每行一条 `文章链接` 或 `__biz,公众号名,分类`，自动跳过已存在账号，完成后可直接点击「下载本次 OPML」或「下载全量 OPML」导入 Miniflux。
+2. 在「微信读书登录态」卡片粘贴 Cookie 并保存（后续也可随时查看状态或一键触发续期）；
+3. **单个查重导入**：粘贴任意文章链接或 `__biz` → 点击查重避免重复 → 填好名称与分类，一键生成并复制 RSS 链接；
+4. **批量导入（每批最多 50 个）**：每行一条 `文章链接` 或 `__biz,公众号名,分类`，自动跳过已存在账号，完成后可直接点击「下载本次 OPML」或「下载全量 OPML」导入阅读器。
 
-### 3. 通过 CLI 操作（可选）
+<details>
+<summary>通过 CLI 操作（可选，展开查看）</summary>
 
 ```bash
-# 写入 Cookie 并查看状态
-docker compose exec -T wechat-rss-minimal /app/.venv/bin/wechat-rss auth set --cookie-file /dev/stdin < /tmp/weread_cookie.txt
-docker compose exec wechat-rss-minimal /app/.venv/bin/wechat-rss auth status
+# 写入 Cookie 并查看状态（docker run / docker compose 通用）
+docker exec -i wechat-rss-minimal /app/.venv/bin/wechat-rss auth set --cookie-file /dev/stdin < /tmp/weread_cookie.txt
+docker exec wechat-rss-minimal /app/.venv/bin/wechat-rss auth status
 
 # 批量导入与手动同步
-docker compose exec wechat-rss-minimal /app/.venv/bin/wechat-rss import /app/data/accounts.txt --dry-run
-docker compose exec wechat-rss-minimal /app/.venv/bin/wechat-rss import /app/data/accounts.txt
-docker compose exec wechat-rss-minimal /app/.venv/bin/wechat-rss sync
+docker exec wechat-rss-minimal /app/.venv/bin/wechat-rss import /app/data/accounts.txt --dry-run
+docker exec wechat-rss-minimal /app/.venv/bin/wechat-rss import /app/data/accounts.txt
+docker exec wechat-rss-minimal /app/.venv/bin/wechat-rss sync
 ```
+
+</details>
 
 ---
-
-## 本地开发
-
-```bash
-cp .env.example .env
-uv sync
-uv run pytest -v
-uv run wechat-rss serve
-```
 
 ## 常用端点
 
 | 路径 | 说明 |
 |---|---|
 | `GET /feed/{slug}.xml` | 单公众号全文 RSS 2.0（支持 `ETag` / `304`） |
-| `GET /opml.xml` | 全量 OPML 2.0（按分类分组，可直接导入 Miniflux） |
-| `GET /health` | 健康检查（正常返回 `200`，Cookie 过期/限流返回 `503`） |
+| `GET /opml.xml` | 全量 OPML 2.0（按分类分组，可直接导入阅读器） |
+| `GET /health` | 健康检查（正常 `200`，Cookie 过期或限流熔断返回 `503`） |
 | `GET /admin/ui` | 极简管理页（Cookie 管理、单号查重、批量导入 ≤50、导出 OPML） |
+
+---
+
+## Roadmap
+
+- [x] 直连微信读书 Cover 增量抓取 + 全文 HTML 清洗
+- [x] 极简单页管理台 `/admin/ui`（Cookie 网页更新、单号查重、批量导入 ≤50、导出 OPML）
+- [x] 多形态部署（Docker 多架构镜像、Railway / Zeabur 云端部署、PyPI / `uvx`）
+- [ ] **网页端订阅清单与按需勾选导出 OPML**：在页面展示已有公众号清单，支持勾选任意子集一键下载自定义 OPML
+- [ ] Cookie 过期通知（Webhook / Telegram / 邮件）
+
+---
+
+## 本地开发与参与贡献
+
+欢迎提 Issue 反馈问题、建议新特性，或直接提交 PR 一起完善它。
+
+```bash
+git clone https://github.com/arale917/wechat-rss-minimal.git
+cd wechat-rss-minimal
+cp .env.example .env
+uv sync
+uv run pytest -v
+uv run wechat-rss serve
+```
+
+---
 
 ## 安全提示与免责声明
 
-- **请勿将无保护的 `/admin/*` 暴露至公网**。如需通过反代域名对外分享 RSS，仅放行 `/feed/` 与 `/opml.xml`，拦截 `/admin/*`（或为 `/admin/*` 配置强 `ADMIN_TOKEN` + Cloudflare Access）。
-- 请勿在 Git 仓库中提交 `.env`、`data/` 或任何 Cookie 文件。
+- **请勿将无保护的 `/admin/*` 暴露至公网**。如需通过反向代理对外分享 RSS，仅放行 `/feed/` 与 `/opml.xml`，拦截 `/admin/*`（或为 `/admin/*` 配置强 `ADMIN_TOKEN` + Cloudflare Access）。
+- 请勿提交 `.env`、`data/` 或任何包含 Cookie 的文件到仓库。
 - 本项目仅供个人学习与自托管 RSS 阅读使用，请遵守相关平台服务条款，合理控制抓取频率，切勿用于高频采集或商业用途。
 
 ## License
