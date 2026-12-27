@@ -68,10 +68,11 @@ docker compose up -d
 docker compose pull && docker compose up -d
 ```
 
-### 方式二：云端一键部署（Railway / Zeabur）
+### 方式二：云端部署（Railway / Zeabur）
 
-[![Deploy on Railway](https://railway.com/button.svg)](https://railway.com/new/github/arale917/wechat-rss-minimal)
-[![Deploy on Zeabur](https://zeabur.com/button.svg)](https://zeabur.com/deploy/github/arale917/wechat-rss-minimal)
+[![Deploy on Railway](https://railway.com/button.svg)](https://railway.app/new/template?template=https://github.com/arale917/wechat-rss-minimal&envs=ADMIN_TOKEN,FEED_BASE_URL)
+
+- **Zeabur**：在 [Zeabur 控制台](https://zeabur.com/)选择「从 GitHub 仓库部署」并导入 `arale917/wechat-rss-minimal`（自动识别 `Dockerfile`）。
 
 > **云端部署提醒**：
 > 1. 请务必挂载持久化卷到 `/app/data`（保存 SQLite 数据库与续期后的 Cookie）；

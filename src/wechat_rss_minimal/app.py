@@ -486,6 +486,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         cleaned = sanitize_cookie_header(payload.cookie)
         if not cleaned:
             raise HTTPException(status_code=400, detail="cookie must be non-empty")
+        lowered = cleaned.lower()
+        if "uv run " in lowered or "pbpaste" in lowered:
+            raise HTTPException(
+                status_code=400,
+                detail="输入内容看起来像终端命令而不是 Cookie，请重新复制请求头中的 Cookie",
+            )
         db.set_auth(cleaned)
         parsed = parse_cookie_string(cleaned)
         return {

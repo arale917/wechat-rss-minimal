@@ -7,6 +7,7 @@ name = "wechat-rss-minimal"
 version = "0.1.0"
 description = "Minimal, low-attack-surface WeChat Official Account to RSS/OPML service for Miniflux."
 readme = "README.md"
+license = { text = "MIT" }
 requires-python = ">=3.12"
 dependencies = [
     "fastapi>=0.115.0",
@@ -18,11 +19,23 @@ dependencies = [
     "typer>=0.12.0",
 ]
 
+[project.urls]
+Homepage = "https://github.com/arale917/wechat-rss-minimal"
+Repository = "https://github.com/arale917/wechat-rss-minimal"
+
 [project.scripts]
 wechat-rss = "wechat_rss_minimal.cli:app"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/wechat_rss_minimal"]
+
+[tool.hatch.build.targets.sdist]
+only-include = [
+    "src/wechat_rss_minimal",
+    "README.md",
+    "LICENSE",
+    "pyproject.toml",
+]
 
 [dependency-groups]
 dev = [
