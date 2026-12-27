@@ -5,7 +5,7 @@ import respx
 from fastapi.testclient import TestClient
 
 from wechat_rss_minimal.app import create_app
-from wechat_rss_minimal.cleaner import clean_content_fragment
+from wechat_rss_minimal.cleaner import clean_content_fragment, extract_cover_url_from_meta
 from wechat_rss_minimal.config import Settings
 from wechat_rss_minimal.db import Database
 from wechat_rss_minimal.sync import sync_all
@@ -47,6 +47,7 @@ def test_sync_weread_cover_content_skip_and_circuit_break(tmp_path: Path):
             json={
                 "reviewId": "yvLKiOm~5JBieS0oLN~BMQ",
                 "title": "第一篇文章",
+                "pic": "https://mmbiz.qpic.cn/mmbiz_jpg/COVER1/0?wx_fmt=jpeg",
                 "url": "https://mp.weixin.qq.com/s/yvLKiOm_5JBieS0oLN_BMQ?chksm=noise",
             },
         )
@@ -90,6 +91,7 @@ def test_sync_weread_cover_content_skip_and_circuit_break(tmp_path: Path):
     articles = db.list_ok_articles("MzA4NDEzNTMyMA==")
     assert len(articles) == 1
     assert "完整正文内容。" in articles[0]["clean_html"]
+    assert "https://mmbiz.qpic.cn/mmbiz_jpg/COVER1/0?wx_fmt=jpeg" in articles[0]["clean_html"]
 
     # Health endpoint returns 503 loudly.
     app = create_app(settings)
@@ -143,18 +145,27 @@ def test_reclean_from_stored_raw_html(tmp_path: Path):
         title="旧文章",
         author="测试号",
         published_at=1735056000,
-        raw_meta_json="{}",
-        raw_html='<div id="js_content"><p>正文</p><p>点个在看</p></div>',
+        raw_meta_json='{"cover": {"pic": "https://mmbiz.qpic.cn/mmbiz_jpg/OLD_COVER/0?wx_fmt=jpeg"}}',
+        raw_html=(
+            '<div id="js_content">'
+            "<section>第一段</section><section>第二段</section><p>点个在看</p>"
+            "</div>"
+        ),
         clean_html="<p>旧清洗结果</p>",
         fetch_status="ok",
     )
     rows = db.list_articles_for_reclean()
     assert len(rows) == 1
-    new_clean = clean_content_fragment(rows[0]["raw_html"])
+    cover_url = extract_cover_url_from_meta(rows[0]["raw_meta_json"])
+    new_clean = clean_content_fragment(rows[0]["raw_html"], cover_url=cover_url)
     db.update_article_clean_html(rows[0]["id"], new_clean)
     saved = db.list_ok_articles("MzA4NDEzNTMyMA==")[0]
-    assert "正文" in saved["clean_html"]
+    assert "<p>第一段</p>" in saved["clean_html"]
+    assert "<p>第二段</p>" in saved["clean_html"]
+    assert "<section" not in saved["clean_html"]
+    assert "https://mmbiz.qpic.cn/mmbiz_jpg/OLD_COVER/0?wx_fmt=jpeg" in saved["clean_html"]
     assert "点个在看" not in saved["clean_html"]
+    assert saved["fetched_at"] is not None
 
 
 def test_admin_ui_and_account_check_create_flow(tmp_path: Path):

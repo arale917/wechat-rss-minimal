@@ -138,9 +138,11 @@ def sync_account(
             {"cover": cover, "content_meta": content.get("meta") or {}},
             ensure_ascii=False,
         )
+        cover_url = str(cover.get("pic") or "").strip() or None
         raw_content_html, clean_html = extract_and_clean_article(
             content["html"],
             allow_fragment=(content["content_type"] == "json"),
+            cover_url=cover_url,
         )
         db.upsert_article(
             biz=biz,

@@ -265,7 +265,7 @@ class Database:
         with self.connect() as conn:
             rows = conn.execute(
                 """
-                SELECT id, raw_html, fetch_status
+                SELECT id, raw_html, raw_meta_json, fetch_status
                 FROM articles
                 WHERE raw_html != ''
                 ORDER BY id ASC
@@ -276,9 +276,9 @@ class Database:
     def update_article_clean_html(self, article_id: int, clean_html: str) -> None:
         with self.connect() as conn:
             conn.execute(
-                "UPDATE articles SET clean_html = ?, fetch_status = 'ok', fetch_error = NULL "
-                "WHERE id = ?",
-                (clean_html, article_id),
+                "UPDATE articles SET clean_html = ?, fetch_status = 'ok', "
+                "fetch_error = NULL, fetched_at = ? WHERE id = ?",
+                (clean_html, _now_ts(), article_id),
             )
 
     # --- System state / auth ---

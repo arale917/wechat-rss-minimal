@@ -11,7 +11,11 @@ import typer
 import uvicorn
 
 from wechat_rss_minimal.app import create_app
-from wechat_rss_minimal.cleaner import ArticleFetchError, clean_content_fragment
+from wechat_rss_minimal.cleaner import (
+    ArticleFetchError,
+    clean_content_fragment,
+    extract_cover_url_from_meta,
+)
 from wechat_rss_minimal.config import Settings
 from wechat_rss_minimal.db import Database
 from wechat_rss_minimal.sync import sync_all
@@ -339,7 +343,8 @@ def reclean() -> None:
     failed = 0
     for row in rows:
         try:
-            cleaned = clean_content_fragment(row["raw_html"])
+            cover_url = extract_cover_url_from_meta(row.get("raw_meta_json") or "")
+            cleaned = clean_content_fragment(row["raw_html"], cover_url=cover_url)
             db.update_article_clean_html(row["id"], cleaned)
             ok += 1
         except ArticleFetchError as exc:
