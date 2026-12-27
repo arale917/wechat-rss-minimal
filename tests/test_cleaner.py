@@ -91,11 +91,11 @@ def test_cover_image_prepended_and_deduplicated():
     )
     assert "<p>正文段落。</p>" in clean_og
 
-    # Explicit cover_url overrides og:image.
+    # Explicit cover_url overrides og:image and upgrades http://mmbiz.qlogo.cn/.
     _, clean_explicit = extract_and_clean_article(
-        body, cover_url="https://mmbiz.qpic.cn/mmbiz_jpg/EXPLICIT_ID/0?wx_fmt=jpeg"
+        body, cover_url="http://mmbiz.qlogo.cn/mmbiz_jpg/EXPLICIT_ID/0?wx_fmt=jpeg"
     )
-    assert "EXPLICIT_ID" in clean_explicit
+    assert 'src="https://mmbiz.qlogo.cn/mmbiz_jpg/EXPLICIT_ID/0?wx_fmt=jpeg"' in clean_explicit
     assert "COVER_ID_1" not in clean_explicit
 
     # Deduplicate when body already contains the same mmbiz image ID with different size suffix.

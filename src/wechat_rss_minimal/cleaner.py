@@ -96,7 +96,7 @@ def _has_meaningful_content(tag: Tag) -> bool:
 
 def _upgrade_wechat_img_url(url: str) -> str:
     cleaned = url.strip()
-    if cleaned.startswith("http://mmbiz.qpic.cn/"):
+    if cleaned.startswith(("http://mmbiz.qpic.cn/", "http://mmbiz.qlogo.cn/")):
         return "https://" + cleaned[len("http://") :]
     return cleaned
 
@@ -112,12 +112,16 @@ def _normalize_image_key(url: str) -> str:
     return f"{host}{parts.path}"
 
 
-def extract_cover_url_from_html(html: str) -> str | None:
+def extract_cover_url_from_html(
+    html: str,
+    *,
+    soup: BeautifulSoup | None = None,
+) -> str | None:
     """Extract cover image URL from full WeChat HTML (<meta og:image> or msg_cdn_url)."""
     if not html or not html.strip():
         return None
-    soup = BeautifulSoup(html, "html.parser")
-    meta = soup.find("meta", attrs={"property": "og:image"}) or soup.find(
+    parsed = soup if soup is not None else BeautifulSoup(html, "html.parser")
+    meta = parsed.find("meta", attrs={"property": "og:image"}) or parsed.find(
         "meta", attrs={"name": "og:image"}
     )
     if isinstance(meta, Tag):
@@ -190,7 +194,9 @@ def extract_and_clean_article(
     content_div = soup.find("div", id="js_content") or soup.find(
         "div", class_="rich_media_content"
     )
-    resolved_cover = cover_url if cover_url is not None else extract_cover_url_from_html(html)
+    resolved_cover = (
+        cover_url if cover_url is not None else extract_cover_url_from_html(html, soup=soup)
+    )
 
     if content_div is None:
         page_text = soup.get_text(" ", strip=True)
