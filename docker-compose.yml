@@ -1,8 +1,7 @@
 services:
   wechat-rss-minimal:
     # Option A (Recommended): pull prebuilt multi-arch image from GHCR
-    # Replace <owner>/<repo> with your GitHub repository path (lowercase)
-    # image: ghcr.io/<owner>/<repo>:latest
+    # image: ghcr.io/arale917/wechat-rss-minimal:latest
     # Option B: build locally from source
     build: .
     container_name: wechat-rss-minimal

@@ -24,11 +24,16 @@ from wechat_rss_minimal.url_utils import (
     extract_biz_from_url,
     resolve_account_from_url,
 )
-from wechat_rss_minimal.weread_client import WeReadClient
+from wechat_rss_minimal.weread_client import (
+    WeReadClient,
+    parse_cookie_string,
+    sanitize_cookie_header,
+)
 
 logger = logging.getLogger(__name__)
 
 VALID_CATEGORIES = {"essay", "news_flash", "news_report"}
+MAX_BATCH_IMPORT_ITEMS = 50
 
 
 class AuthUpdatePayload(BaseModel):
@@ -44,6 +49,11 @@ class AccountCreatePayload(BaseModel):
     name: str
     category: str = "essay"
     sync_now: bool = False
+
+
+class AccountBatchImportPayload(BaseModel):
+    lines: str
+    default_category: str = "essay"
 
 
 async def _scheduler_loop(db: Database, settings: Settings, stop_event: asyncio.Event) -> None:
@@ -307,12 +317,200 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             "sync_result": sync_result,
         }
 
+    @app.post("/admin/accounts/batch", dependencies=[Depends(require_admin)])
+    def batch_import_accounts(payload: AccountBatchImportPayload) -> dict[str, Any]:
+        default_cat = payload.default_category.strip() or "essay"
+        if default_cat not in VALID_CATEGORIES:
+            raise HTTPException(
+                status_code=400,
+                detail=f"无效分类 {default_cat!r}，可选：{', '.join(sorted(VALID_CATEGORIES))}",
+            )
+
+        raw_lines = [
+            ln.strip()
+            for ln in payload.lines.splitlines()
+            if ln.strip() and not ln.strip().startswith("#")
+        ]
+        if not raw_lines:
+            raise HTTPException(status_code=400, detail="请至少输入 1 条有效链接或 __biz")
+        if len(raw_lines) > MAX_BATCH_IMPORT_ITEMS:
+            raise HTTPException(
+                status_code=400,
+                detail=(
+                    f"单次批量导入最多支持 {MAX_BATCH_IMPORT_ITEMS} 条，"
+                    f"当前共 {len(raw_lines)} 条，请分批提交"
+                ),
+            )
+
+        results: list[dict[str, Any]] = []
+        valid_accounts: list[dict[str, Any]] = []
+        seen_biz: set[str] = set()
+        created_count = 0
+        existed_count = 0
+        error_count = 0
+
+        with httpx.Client(trust_env=False) as http_client:
+            for idx, line in enumerate(raw_lines, start=1):
+                parts = [p.strip() for p in line.split(",")]
+                source = parts[0]
+                explicit_name = parts[1] if len(parts) > 1 and parts[1] else ""
+                row_cat = parts[2] if len(parts) > 2 and parts[2] else default_cat
+                if row_cat not in VALID_CATEGORIES:
+                    results.append(
+                        {
+                            "line": idx,
+                            "input": source,
+                            "status": "error",
+                            "error": f"无效分类 {row_cat!r}",
+                        }
+                    )
+                    error_count += 1
+                    continue
+
+                biz: str | None = None
+                resolved_name = explicit_name
+                if source.startswith(("http://", "https://")):
+                    biz = extract_biz_from_url(source)
+                    if not biz:
+                        try:
+                            resolved = resolve_account_from_url(source, http_client)
+                            biz = resolved["biz"]
+                            if not resolved_name and resolved["name"] != biz:
+                                resolved_name = resolved["name"]
+                        except Exception as exc:
+                            results.append(
+                                {
+                                    "line": idx,
+                                    "input": source,
+                                    "status": "error",
+                                    "error": f"短链解析失败（可能遇验证码，请改用长链）：{exc}",
+                                }
+                            )
+                            error_count += 1
+                            continue
+                else:
+                    biz = source
+
+                try:
+                    biz_to_mp_wxs(biz)
+                    slug = biz_to_slug(biz)
+                except ValueError as exc:
+                    results.append(
+                        {
+                            "line": idx,
+                            "input": source,
+                            "status": "error",
+                            "error": f"无效的 __biz：{exc}",
+                        }
+                    )
+                    error_count += 1
+                    continue
+
+                if biz in seen_biz:
+                    results.append(
+                        {
+                            "line": idx,
+                            "input": source,
+                            "biz": biz,
+                            "status": "duplicate_in_batch",
+                            "error": None,
+                        }
+                    )
+                    continue
+                seen_biz.add(biz)
+
+                existing = db.get_account_by_biz(biz)
+                if existing is not None:
+                    existed_count += 1
+                    valid_accounts.append(existing)
+                    results.append(
+                        {
+                            "line": idx,
+                            "input": source,
+                            "status": "existed",
+                            "account": _format_account(existing),
+                        }
+                    )
+                    continue
+
+                final_name = resolved_name or f"公众号_{slug[:8]}"
+                created_acc = db.upsert_account(
+                    biz=biz, slug=slug, name=final_name, category=row_cat
+                )
+                created_count += 1
+                valid_accounts.append(created_acc)
+                results.append(
+                    {
+                        "line": idx,
+                        "input": source,
+                        "status": "created",
+                        "account": _format_account(created_acc),
+                    }
+                )
+
+        batch_opml = (
+            render_opml(
+                valid_accounts,
+                base_url=cfg.normalized_feed_base_url,
+                title_prefix=cfg.feed_title_prefix,
+            )
+            if valid_accounts
+            else ""
+        )
+        return {
+            "total": len(raw_lines),
+            "created_count": created_count,
+            "existed_count": existed_count,
+            "error_count": error_count,
+            "results": results,
+            "batch_opml_xml": batch_opml,
+            "opml_url": f"{cfg.normalized_feed_base_url}/opml.xml",
+        }
+
+    @app.get("/admin/auth/status", dependencies=[Depends(require_admin)])
+    def get_auth_status() -> dict[str, Any]:
+        auth = db.get_auth()
+        parsed = parse_cookie_string(auth["cookie"])
+        return {
+            "status": auth["status"],
+            "cookie_length": len(auth["cookie"]),
+            "has_wr_vid": "wr_vid" in parsed,
+            "has_wr_skey": "wr_skey" in parsed,
+            "has_wr_rt": "wr_rt" in parsed,
+            "updated_at": auth["updated_at"],
+            "last_error": auth["last_error"],
+        }
+
     @app.post("/admin/auth", dependencies=[Depends(require_admin)])
     def update_auth(payload: AuthUpdatePayload) -> dict[str, Any]:
-        if not payload.cookie.strip():
+        cleaned = sanitize_cookie_header(payload.cookie)
+        if not cleaned:
             raise HTTPException(status_code=400, detail="cookie must be non-empty")
-        db.set_auth(payload.cookie)
-        return {"status": "ok"}
+        db.set_auth(cleaned)
+        parsed = parse_cookie_string(cleaned)
+        return {
+            "status": "ok",
+            "cookie_length": len(cleaned),
+            "has_wr_vid": "wr_vid" in parsed,
+            "has_wr_skey": "wr_skey" in parsed,
+            "has_wr_rt": "wr_rt" in parsed,
+        }
+
+    @app.post("/admin/auth/refresh", dependencies=[Depends(require_admin)])
+    async def refresh_auth() -> dict[str, Any]:
+        auth = db.get_auth()
+        if auth["status"] == "unconfigured":
+            raise HTTPException(status_code=400, detail="尚未配置微信读书 Cookie")
+        try:
+            with WeReadClient() as client:
+                _, updated_keys = await asyncio.to_thread(
+                    client.refresh_session,
+                    cookie=auth["cookie"],
+                    on_cookie_update=db.update_auth_cookie,
+                )
+        except Exception as exc:
+            raise HTTPException(status_code=502, detail=f"续期失败：{exc}") from exc
+        return {"status": "ok", "refreshed_keys": updated_keys}
 
     @app.post("/admin/sync", dependencies=[Depends(require_admin)])
     async def trigger_sync(slug: str | None = None) -> dict[str, Any]:

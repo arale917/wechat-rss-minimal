@@ -215,3 +215,50 @@ def test_admin_ui_and_account_check_create_flow(tmp_path: Path):
         lst = client.get("/admin/accounts", headers=headers)
         assert lst.status_code == 200
         assert len(lst.json()["accounts"]) == 1
+
+        # 6. Auth status (redacted, never leaks raw cookie)
+        st1 = client.get("/admin/auth/status", headers=headers)
+        assert st1.status_code == 200
+        assert st1.json()["status"] == "unconfigured"
+        client.post(
+            "/admin/auth",
+            json={"cookie": "wr_vid=123; wr_skey=secret_abc; wr_rt=rt_xyz"},
+            headers=headers,
+        )
+        st2 = client.get("/admin/auth/status", headers=headers)
+        assert st2.status_code == 200
+        st2_json = st2.json()
+        assert st2_json["status"] == "ok"
+        assert st2_json["has_wr_vid"] is True
+        assert st2_json["has_wr_skey"] is True
+        assert st2_json["has_wr_rt"] is True
+        assert "secret_abc" not in str(st2_json)
+
+        # 7. Batch import (dedups existing, creates new, returns valid OPML)
+        batch_lines = "\n".join(
+            [
+                "MzA4NDEzNTMyMA==,重复测试,essay",
+                "https://mp.weixin.qq.com/s?__biz=MzI1OTAwNDc1MA==&mid=1&idx=1&sn=x,新公众号A,news_flash",
+            ]
+        )
+        b_ok = client.post(
+            "/admin/accounts/batch",
+            json={"lines": batch_lines, "default_category": "essay"},
+            headers=headers,
+        )
+        assert b_ok.status_code == 200
+        bd = b_ok.json()
+        assert bd["created_count"] == 1
+        assert bd["existed_count"] == 1
+        assert bd["error_count"] == 0
+        assert "<opml" in bd["batch_opml_xml"]
+        assert "新公众号A" in bd["batch_opml_xml"]
+
+        # 8. Batch import > 50 items rejected with 400
+        too_many = "\n".join(["MzA4NDEzNTMyMA==" for _ in range(51)])
+        b_err = client.post(
+            "/admin/accounts/batch",
+            json={"lines": too_many, "default_category": "essay"},
+            headers=headers,
+        )
+        assert b_err.status_code == 400
