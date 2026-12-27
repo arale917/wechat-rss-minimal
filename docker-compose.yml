@@ -1,0 +1,30 @@
+services:
+  wechat-rss-minimal:
+    # Option A (Recommended): pull prebuilt multi-arch image from GHCR
+    # Replace <owner>/<repo> with your GitHub repository path (lowercase)
+    # image: ghcr.io/<owner>/<repo>:latest
+    # Option B: build locally from source
+    build: .
+    container_name: wechat-rss-minimal
+    restart: unless-stopped
+    env_file:
+      - .env
+    environment:
+      - HOME=/tmp
+      - HOST=0.0.0.0
+      - PORT=8090
+      - DB_PATH=/app/data/wechat_rss.db
+    # Default: bind to localhost only (safe, no public exposure).
+    # On NAS with Miniflux on a shared Docker network, you can remove `ports`
+    # and attach both containers to the same external network instead.
+    ports:
+      - "127.0.0.1:8090:8090"
+    volumes:
+      - ./data:/app/data
+    # Example NAS shared Docker network with Miniflux:
+    # networks:
+    #   - miniflux_net
+
+# networks:
+#   miniflux_net:
+#     external: true

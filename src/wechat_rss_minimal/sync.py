@@ -1,0 +1,270 @@
+from __future__ import annotations
+
+import json
+import logging
+import random
+import time
+from typing import Any
+
+from wechat_rss_minimal.cleaner import ArticleFetchError, extract_and_clean_article
+from wechat_rss_minimal.config import Settings
+from wechat_rss_minimal.db import Database
+from wechat_rss_minimal.rss import make_stable_guid
+from wechat_rss_minimal.url_utils import biz_to_mp_wxs, normalize_wechat_url
+from wechat_rss_minimal.weread_client import (
+    AuthExpiredError,
+    RateLimitError,
+    WeReadClient,
+)
+
+logger = logging.getLogger(__name__)
+
+
+def _sleep_random(min_s: float, max_s: float) -> None:
+    if max_s <= 0:
+        return
+    lo = max(0.0, min(min_s, max_s))
+    hi = max(lo, max_s)
+    delay = random.uniform(lo, hi)
+    if delay > 0:
+        time.sleep(delay)
+
+
+def _extract_ts(mapping: dict[str, Any], *keys: str) -> int | None:
+    for key in keys:
+        val = mapping.get(key)
+        if val is None or isinstance(val, bool):
+            continue
+        if isinstance(val, (int, float)) and int(val) > 1_000_000_000:
+            return int(val)
+        if isinstance(val, str) and val.strip().isdigit() and int(val.strip()) > 1_000_000_000:
+            return int(val.strip())
+    return None
+
+
+def sync_account(
+    db: Database,
+    weread_client: WeReadClient,
+    account: dict[str, Any],
+    settings: Settings,
+    *,
+    cookie_holder: dict[str, str],
+) -> dict[str, Any]:
+    """Sync one account via WeRead Cover incremental API.
+
+    Lets AuthExpiredError / RateLimitError propagate to abort the cycle loudly.
+    """
+    biz = account["biz"]
+    name = account["name"]
+    book_id = biz_to_mp_wxs(biz)
+    logger.info("Syncing account %s (%s -> %s)", name, biz, book_id)
+
+    def _on_cookie_updated(new_cookie: str) -> None:
+        cookie_holder["cookie"] = new_cookie
+        db.update_auth_cookie(new_cookie)
+
+    cover = weread_client.fetch_mp_cover(
+        cookie=cookie_holder["cookie"],
+        book_id=book_id,
+        on_cookie_updated=_on_cookie_updated,
+    )
+
+    review_id = str(cover.get("reviewId") or cover.get("review_id") or "").strip()
+    if not review_id:
+        msg = "No latest article returned by WeRead cover API"
+        logger.warning("[%s] %s (bookId=%s)", name, msg, book_id)
+        db.mark_account_synced(biz, error=msg)
+        return {
+            "biz": biz,
+            "name": name,
+            "fetched": 0,
+            "skipped": 0,
+            "failed": 0,
+            "note": "no_cover_article",
+        }
+
+    title = str(cover.get("title") or "").strip() or "(untitled)"
+    guid = make_stable_guid(biz, "", review_id)
+
+    raw_cover_url = str(
+        cover.get("url") or cover.get("articleUrl") or cover.get("link") or ""
+    ).strip()
+    check_url = guid
+    if raw_cover_url.startswith(("http://", "https://")):
+        try:
+            check_url = normalize_wechat_url(raw_cover_url)
+        except ValueError:
+            check_url = guid
+
+    if db.get_article_status(guid, check_url) == "ok":
+        db.mark_account_synced(biz, error=None)
+        return {"biz": biz, "name": name, "fetched": 0, "skipped": 1, "failed": 0}
+
+    _sleep_random(settings.article_delay_min, settings.article_delay_max)
+
+    fetched_ok = 0
+    failed = 0
+    raw_meta_json = json.dumps(cover, ensure_ascii=False)
+    author = str(cover.get("author") or cover.get("author_name") or "").strip() or name
+    cover_ts = _extract_ts(cover, "createTime", "create_time", "publishTime")
+
+    try:
+        content = weread_client.fetch_mp_content(
+            cookie=cookie_holder["cookie"],
+            review_id=review_id,
+            on_cookie_updated=_on_cookie_updated,
+        )
+        canonical_url = weread_client.resolve_canonical_url(
+            cover=cover,
+            content=content,
+            review_id=review_id,
+        )
+        published_at = cover_ts or content.get("publish_time")
+        if published_at is None:
+            published_at = int(time.time())
+            logger.warning(
+                "[%s] %s missing publish_time; falling back to fetch time %d",
+                name,
+                title,
+                published_at,
+            )
+
+        raw_meta_json = json.dumps(
+            {"cover": cover, "content_meta": content.get("meta") or {}},
+            ensure_ascii=False,
+        )
+        raw_content_html, clean_html = extract_and_clean_article(
+            content["html"],
+            allow_fragment=(content["content_type"] == "json"),
+        )
+        db.upsert_article(
+            biz=biz,
+            guid=guid,
+            canonical_url=canonical_url,
+            title=title,
+            author=author,
+            published_at=published_at,
+            raw_meta_json=raw_meta_json,
+            raw_html=raw_content_html,
+            clean_html=clean_html,
+            fetch_status="ok",
+            fetch_error=None,
+        )
+        fetched_ok = 1
+        logger.info("Saved article: [%s] %s", name, title)
+    except (AuthExpiredError, RateLimitError):
+        raise
+    except ArticleFetchError as exc:
+        logger.warning("Article clean/fetch error [%s] %s: %s", name, title, exc)
+        fallback_url = weread_client.resolve_canonical_url(
+            cover=cover,
+            content={"url": None, "html": ""},
+            review_id=review_id,
+        )
+        db.upsert_article(
+            biz=biz,
+            guid=guid,
+            canonical_url=fallback_url,
+            title=title,
+            author=author,
+            published_at=cover_ts or int(time.time()),
+            raw_meta_json=raw_meta_json,
+            raw_html="",
+            clean_html="",
+            fetch_status="failed",
+            fetch_error=str(exc),
+        )
+        failed = 1
+    except Exception as exc:
+        logger.exception("Unexpected error fetching [%s] reviewId=%s", name, review_id)
+        fallback_url = weread_client.resolve_canonical_url(
+            cover=cover,
+            content={"url": None, "html": ""},
+            review_id=review_id,
+        )
+        db.upsert_article(
+            biz=biz,
+            guid=guid,
+            canonical_url=fallback_url,
+            title=title,
+            author=author,
+            published_at=cover_ts or int(time.time()),
+            raw_meta_json=raw_meta_json,
+            raw_html="",
+            clean_html="",
+            fetch_status="failed",
+            fetch_error=str(exc),
+        )
+        failed = 1
+
+    db.mark_account_synced(biz, error=None)
+    return {"biz": biz, "name": name, "fetched": fetched_ok, "skipped": 0, "failed": failed}
+
+
+def sync_all(
+    db: Database,
+    weread_client: WeReadClient,
+    settings: Settings,
+    *,
+    only_slug: str | None = None,
+) -> dict[str, Any]:
+    """Run one sync cycle across enabled accounts with fail-loudly circuit breaking."""
+    auth = db.get_auth()
+    if auth["status"] == "unconfigured":
+        msg = "WeRead cookie not configured. Run `wechat-rss auth set` first."
+        logger.warning(msg)
+        return {"status": "unconfigured", "error": msg, "accounts": []}
+
+    if only_slug:
+        acc = db.get_account_by_slug(only_slug)
+        if acc is None:
+            raise ValueError(f"Account slug not found: {only_slug}")
+        accounts = [acc]
+    else:
+        accounts = db.list_accounts(enabled_only=True)
+
+    cookie_holder = {"cookie": auth["cookie"]}
+    results: list[dict[str, Any]] = []
+    aborted_reason: str | None = None
+    final_status = "ok"
+
+    for i, acc in enumerate(accounts):
+        if i > 0:
+            _sleep_random(settings.request_delay_min, settings.request_delay_max)
+        try:
+            res = sync_account(
+                db,
+                weread_client,
+                acc,
+                settings,
+                cookie_holder=cookie_holder,
+            )
+            results.append(res)
+        except AuthExpiredError as exc:
+            logger.error("Auth expired — aborting sync cycle immediately: %s", exc)
+            db.set_auth_status("expired", str(exc))
+            db.mark_account_synced(acc["biz"], error=str(exc))
+            aborted_reason = str(exc)
+            final_status = "expired"
+            break
+        except RateLimitError as exc:
+            logger.error("Rate limited — aborting sync cycle immediately: %s", exc)
+            db.set_auth_status("rate_limited", str(exc))
+            db.mark_account_synced(acc["biz"], error=str(exc))
+            aborted_reason = str(exc)
+            final_status = "rate_limited"
+            break
+        except Exception as exc:
+            logger.exception("Failed syncing account %s", acc["name"])
+            db.mark_account_synced(acc["biz"], error=str(exc))
+            results.append({"biz": acc["biz"], "name": acc["name"], "error": str(exc)})
+
+    if final_status == "ok":
+        db.set_auth_status("ok", None)
+    db.set_last_sync_at()
+
+    return {
+        "status": final_status,
+        "error": aborted_reason,
+        "accounts": results,
+    }

@@ -1,0 +1,322 @@
+from __future__ import annotations
+
+import asyncio
+import hmac
+import logging
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
+from email.utils import formatdate, parsedate_to_datetime
+from typing import Any
+
+import httpx
+from fastapi import Depends, FastAPI, Header, HTTPException, Request, Response
+from fastapi.responses import HTMLResponse, JSONResponse
+from pydantic import BaseModel
+
+from wechat_rss_minimal.admin_ui import ADMIN_UI_HTML
+from wechat_rss_minimal.config import Settings
+from wechat_rss_minimal.db import Database
+from wechat_rss_minimal.rss import compute_feed_etag, render_opml, render_rss
+from wechat_rss_minimal.sync import sync_all
+from wechat_rss_minimal.url_utils import (
+    biz_to_mp_wxs,
+    biz_to_slug,
+    extract_biz_from_url,
+    resolve_account_from_url,
+)
+from wechat_rss_minimal.weread_client import WeReadClient
+
+logger = logging.getLogger(__name__)
+
+VALID_CATEGORIES = {"essay", "news_flash", "news_report"}
+
+
+class AuthUpdatePayload(BaseModel):
+    cookie: str
+
+
+class AccountCheckPayload(BaseModel):
+    input: str
+
+
+class AccountCreatePayload(BaseModel):
+    biz: str
+    name: str
+    category: str = "essay"
+    sync_now: bool = False
+
+
+async def _scheduler_loop(db: Database, settings: Settings, stop_event: asyncio.Event) -> None:
+    interval_seconds = max(60.0, settings.sync_interval_hours * 3600.0)
+    logger.info("Background sync scheduler enabled (interval=%.1fh)", settings.sync_interval_hours)
+    while not stop_event.is_set():
+        try:
+            await asyncio.wait_for(stop_event.wait(), timeout=interval_seconds)
+            break
+        except TimeoutError:
+            pass
+
+        auth = db.get_auth()
+        if auth["status"] == "unconfigured":
+            logger.info("Skipping scheduled sync: auth not configured")
+            continue
+        if auth["status"] in ("expired", "rate_limited"):
+            logger.warning(
+                "Skipping scheduled sync: auth_status=%s (%s)",
+                auth["status"],
+                auth["last_error"],
+            )
+            continue
+
+        try:
+            with WeReadClient() as client:
+                summary = await asyncio.to_thread(sync_all, db, client, settings)
+            logger.info("Scheduled sync finished: status=%s", summary["status"])
+        except Exception:
+            logger.exception("Scheduled sync crashed")
+
+
+def create_app(settings: Settings | None = None) -> FastAPI:
+    for noisy_logger in ("httpcore", "httpx"):
+        lg = logging.getLogger(noisy_logger)
+        if lg.level == logging.NOTSET or lg.level < logging.WARNING:
+            lg.setLevel(logging.WARNING)
+    cfg = settings or Settings()
+    db = Database(cfg.db_path)
+
+    @asynccontextmanager
+    async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
+        stop_event = asyncio.Event()
+        task: asyncio.Task[None] | None = None
+        if cfg.enable_scheduler:
+            task = asyncio.create_task(_scheduler_loop(db, cfg, stop_event))
+        try:
+            yield
+        finally:
+            stop_event.set()
+            if task is not None:
+                task.cancel()
+                try:
+                    await task
+                except asyncio.CancelledError:
+                    pass
+
+    app = FastAPI(
+        title="wechat-rss-minimal",
+        version="0.1.0",
+        docs_url=None,
+        redoc_url=None,
+        openapi_url=None,
+        lifespan=lifespan,
+    )
+    app.state.settings = cfg
+    app.state.db = db
+
+    def require_admin(x_admin_token: str | None = Header(default=None)) -> None:
+        if not cfg.admin_token:
+            raise HTTPException(status_code=403, detail="Admin API disabled (ADMIN_TOKEN not set)")
+        if not x_admin_token or not hmac.compare_digest(x_admin_token, cfg.admin_token):
+            raise HTTPException(status_code=401, detail="Invalid X-Admin-Token")
+
+    @app.get("/health")
+    def health() -> JSONResponse:
+        summary = db.get_health_summary()
+        status_code = 503 if summary["auth_status"] in ("expired", "rate_limited") else 200
+        return JSONResponse(content=summary, status_code=status_code)
+
+    @app.get("/feed/{slug}.xml")
+    def get_feed(slug: str, request: Request) -> Response:
+        account = db.get_account_by_slug(slug)
+        if account is None or not account.get("enabled", 1):
+            raise HTTPException(status_code=404, detail="Feed not found")
+
+        articles = db.list_ok_articles(account["biz"], limit=cfg.max_feed_items)
+        etag, last_mod_ts = compute_feed_etag(account, articles)
+        last_mod_http = formatdate(last_mod_ts, usegmt=True) if last_mod_ts > 0 else None
+
+        inm = request.headers.get("if-none-match")
+        if inm and (inm.strip() == etag or inm.strip() == f"W/{etag}"):
+            headers = {"ETag": etag}
+            if last_mod_http:
+                headers["Last-Modified"] = last_mod_http
+            return Response(status_code=304, headers=headers)
+
+        ims = request.headers.get("if-modified-since")
+        if ims and last_mod_ts > 0:
+            try:
+                ims_ts = int(parsedate_to_datetime(ims).timestamp())
+                if last_mod_ts <= ims_ts:
+                    headers = {"ETag": etag}
+                    if last_mod_http:
+                        headers["Last-Modified"] = last_mod_http
+                    return Response(status_code=304, headers=headers)
+            except (TypeError, ValueError):
+                pass
+
+        xml_body = render_rss(
+            account,
+            articles,
+            base_url=cfg.normalized_feed_base_url,
+            title_prefix=cfg.feed_title_prefix,
+        )
+        headers = {
+            "ETag": etag,
+            "Cache-Control": "public, max-age=300",
+        }
+        if last_mod_http:
+            headers["Last-Modified"] = last_mod_http
+        return Response(
+            content=xml_body,
+            media_type="application/rss+xml; charset=utf-8",
+            headers=headers,
+        )
+
+    @app.get("/opml.xml")
+    def get_opml() -> Response:
+        accounts = db.list_accounts(enabled_only=True)
+        xml_body = render_opml(
+            accounts,
+            base_url=cfg.normalized_feed_base_url,
+            title_prefix=cfg.feed_title_prefix,
+        )
+        return Response(content=xml_body, media_type="application/xml; charset=utf-8")
+
+    @app.get("/admin/ui")
+    def admin_ui() -> HTMLResponse:
+        return HTMLResponse(content=ADMIN_UI_HTML)
+
+    def _format_account(acc: dict[str, Any]) -> dict[str, Any]:
+        slug = acc["slug"]
+        return {
+            "biz": acc["biz"],
+            "slug": slug,
+            "name": acc["name"],
+            "category": acc["category"],
+            "enabled": bool(acc.get("enabled", 1)),
+            "article_count": acc.get("article_count", 0),
+            "last_synced_at": acc.get("last_synced_at"),
+            "feed_url": f"{cfg.normalized_feed_base_url}/feed/{slug}.xml",
+        }
+
+    @app.get("/admin/accounts", dependencies=[Depends(require_admin)])
+    def list_admin_accounts() -> dict[str, Any]:
+        accounts = [_format_account(a) for a in db.list_accounts(enabled_only=False)]
+        return {
+            "accounts": accounts,
+            "opml_url": f"{cfg.normalized_feed_base_url}/opml.xml",
+        }
+
+    @app.post("/admin/accounts/check", dependencies=[Depends(require_admin)])
+    def check_account(payload: AccountCheckPayload) -> dict[str, Any]:
+        raw = payload.input.strip()
+        if not raw:
+            raise HTTPException(status_code=400, detail="请输入文章链接或 __biz")
+
+        biz: str | None = None
+        suggested_name = ""
+
+        if raw.startswith(("http://", "https://")):
+            biz = extract_biz_from_url(raw)
+            if not biz:
+                try:
+                    with httpx.Client(trust_env=False) as http_client:
+                        resolved = resolve_account_from_url(raw, http_client)
+                    biz = resolved["biz"]
+                    if resolved["name"] != biz:
+                        suggested_name = resolved["name"]
+                except Exception as exc:
+                    raise HTTPException(
+                        status_code=422,
+                        detail=(
+                            "短链无法自动提取 __biz（可能被微信验证码拦截），"
+                            f"请改贴含 __biz= 的长链或直接输入 __biz（{exc}）"
+                        ),
+                    ) from exc
+        else:
+            biz = raw
+
+        try:
+            biz_to_mp_wxs(biz)
+            slug = biz_to_slug(biz)
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=f"无效的 __biz：{exc}") from exc
+
+        existing = db.get_account_by_biz(biz)
+        if existing is not None:
+            ok_articles = db.list_ok_articles(biz, limit=cfg.max_feed_items)
+            existing_with_count = dict(existing)
+            existing_with_count["article_count"] = len(ok_articles)
+            return {
+                "exists": True,
+                "biz": biz,
+                "slug": existing["slug"],
+                "account": _format_account(existing_with_count),
+            }
+
+        return {
+            "exists": False,
+            "biz": biz,
+            "slug": slug,
+            "suggested_name": suggested_name,
+            "feed_url": f"{cfg.normalized_feed_base_url}/feed/{slug}.xml",
+        }
+
+    @app.post("/admin/accounts", dependencies=[Depends(require_admin)])
+    async def create_account(payload: AccountCreatePayload) -> dict[str, Any]:
+        biz = payload.biz.strip()
+        name = payload.name.strip()
+        category = payload.category.strip() or "essay"
+        if not name:
+            raise HTTPException(status_code=400, detail="公众号名称不能为空")
+        if category not in VALID_CATEGORIES:
+            raise HTTPException(
+                status_code=400,
+                detail=f"无效分类 {category!r}，可选：{', '.join(sorted(VALID_CATEGORIES))}",
+            )
+        try:
+            biz_to_mp_wxs(biz)
+            slug = biz_to_slug(biz)
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=f"无效的 __biz：{exc}") from exc
+
+        existing = db.get_account_by_biz(biz)
+        if existing is not None:
+            ok_articles = db.list_ok_articles(biz, limit=cfg.max_feed_items)
+            existing_with_count = dict(existing)
+            existing_with_count["article_count"] = len(ok_articles)
+            return {
+                "created": False,
+                "exists": True,
+                "account": _format_account(existing_with_count),
+                "opml_url": f"{cfg.normalized_feed_base_url}/opml.xml",
+                "sync_result": None,
+            }
+
+        created_acc = db.upsert_account(biz=biz, slug=slug, name=name, category=category)
+        sync_result: dict[str, Any] | None = None
+        if payload.sync_now:
+            with WeReadClient() as client:
+                sync_result = await asyncio.to_thread(sync_all, db, client, cfg, only_slug=slug)
+        ok_articles = db.list_ok_articles(biz, limit=cfg.max_feed_items)
+        created_acc["article_count"] = len(ok_articles)
+        return {
+            "created": True,
+            "exists": False,
+            "account": _format_account(created_acc),
+            "opml_url": f"{cfg.normalized_feed_base_url}/opml.xml",
+            "sync_result": sync_result,
+        }
+
+    @app.post("/admin/auth", dependencies=[Depends(require_admin)])
+    def update_auth(payload: AuthUpdatePayload) -> dict[str, Any]:
+        if not payload.cookie.strip():
+            raise HTTPException(status_code=400, detail="cookie must be non-empty")
+        db.set_auth(payload.cookie)
+        return {"status": "ok"}
+
+    @app.post("/admin/sync", dependencies=[Depends(require_admin)])
+    async def trigger_sync(slug: str | None = None) -> dict[str, Any]:
+        with WeReadClient() as client:
+            return await asyncio.to_thread(sync_all, db, client, cfg, only_slug=slug)
+
+    return app

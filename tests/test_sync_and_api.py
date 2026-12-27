@@ -1,0 +1,217 @@
+from pathlib import Path
+
+import httpx
+import respx
+from fastapi.testclient import TestClient
+
+from wechat_rss_minimal.app import create_app
+from wechat_rss_minimal.cleaner import clean_content_fragment
+from wechat_rss_minimal.config import Settings
+from wechat_rss_minimal.db import Database
+from wechat_rss_minimal.sync import sync_all
+from wechat_rss_minimal.weread_client import (
+    WEREAD_CONTENT_URL,
+    WEREAD_COVER_URL,
+    WEREAD_RENEWAL_URL,
+    WeReadClient,
+)
+
+
+def _make_settings(tmp_path: Path, admin_token: str = "") -> Settings:
+    return Settings(
+        db_path=str(tmp_path / "test.db"),
+        enable_scheduler=False,
+        request_delay_min=0.0,
+        request_delay_max=0.0,
+        article_delay_min=0.0,
+        article_delay_max=0.0,
+        admin_token=admin_token,
+        feed_base_url="http://testserver",
+    )
+
+
+@respx.mock
+def test_sync_weread_cover_content_skip_and_circuit_break(tmp_path: Path):
+    settings = _make_settings(tmp_path)
+    db = Database(settings.db_path)
+    # 3084135320 -> MzA4NDEzNTMyMA==
+    db.upsert_account("MzA4NDEzNTMyMA==", "MzA4NDEzNTMyMA", "测试号A", "essay")
+    # 3095446573 -> MzA5NTQ0NjU3Mw==
+    db.upsert_account("MzA5NTQ0NjU3Mw==", "MzA5NTQ0NjU3Mw", "测试号B", "essay")
+    db.set_auth("Cookie: wr_vid=1001; wr_skey=old_skey; wr_rt=good_rt\n")
+
+    cover_route = respx.get(WEREAD_COVER_URL).mock(
+        return_value=httpx.Response(
+            200,
+            headers=[("Set-Cookie", "wr_skey=refreshed_skey_1; Path=/; HttpOnly")],
+            json={
+                "reviewId": "yvLKiOm~5JBieS0oLN~BMQ",
+                "title": "第一篇文章",
+                "url": "https://mp.weixin.qq.com/s/yvLKiOm_5JBieS0oLN_BMQ?chksm=noise",
+            },
+        )
+    )
+    content_route = respx.get(WEREAD_CONTENT_URL).mock(
+        return_value=httpx.Response(
+            200,
+            headers={"Content-Type": "text/html; charset=utf-8"},
+            text=(
+                '<html><script>var ct = "1735056000";</script>'
+                '<body><div id="js_content"><p>完整正文内容。</p></div></body></html>'
+            ),
+        )
+    )
+
+    with WeReadClient() as client:
+        summary = sync_all(db, client, settings, only_slug="MzA4NDEzNTMyMA")
+    assert summary["status"] == "ok"
+    assert summary["accounts"][0]["fetched"] == 1
+    assert "MP_WXS_3084135320" in str(cover_route.calls[0].request.url)
+    assert content_route.call_count == 1
+    assert "wr_skey=refreshed_skey_1" in db.get_auth()["cookie"]
+
+    # Second sync with same reviewId must skip /web/mp/content completely.
+    with WeReadClient() as client:
+        summary_skip = sync_all(db, client, settings, only_slug="MzA4NDEzNTMyMA")
+    assert summary_skip["status"] == "ok"
+    assert summary_skip["accounts"][0]["skipped"] == 1
+    assert content_route.call_count == 1
+
+    # Now simulate auth expiration without cookie renewal — cached article must remain intact.
+    respx.get(WEREAD_COVER_URL).mock(
+        return_value=httpx.Response(200, json={"errCode": -2012, "errMsg": "登录超时"})
+    )
+    respx.get(WEREAD_RENEWAL_URL).mock(return_value=httpx.Response(200, text="<html>login</html>"))
+    with WeReadClient() as client:
+        summary_exp = sync_all(db, client, settings)
+    assert summary_exp["status"] == "expired"
+    assert len(summary_exp["accounts"]) == 0  # aborted on first account
+
+    articles = db.list_ok_articles("MzA4NDEzNTMyMA==")
+    assert len(articles) == 1
+    assert "完整正文内容。" in articles[0]["clean_html"]
+
+    # Health endpoint returns 503 loudly.
+    app = create_app(settings)
+    with TestClient(app) as client:
+        resp = client.get("/health")
+        assert resp.status_code == 503
+        body = resp.json()
+        assert body["auth_status"] == "expired"
+        assert body["articles_count"] == 1
+
+        # Feed still serves cached XML and supports ETag 304.
+        feed_resp = client.get("/feed/MzA4NDEzNTMyMA.xml")
+        assert feed_resp.status_code == 200
+        etag = feed_resp.headers["etag"]
+        assert "完整正文内容。" in feed_resp.text
+
+        not_mod = client.get("/feed/MzA4NDEzNTMyMA.xml", headers={"If-None-Match": etag})
+        assert not_mod.status_code == 304
+
+        opml_resp = client.get("/opml.xml")
+        assert opml_resp.status_code == 200
+        assert "/feed/MzA4NDEzNTMyMA.xml" in opml_resp.text
+
+
+def test_admin_api_disabled_by_default_and_protected_when_enabled(tmp_path: Path):
+    settings_off = _make_settings(tmp_path, admin_token="")
+    with TestClient(create_app(settings_off)) as client:
+        assert client.post("/admin/auth", json={"cookie": "wr_vid=1; wr_skey=2"}).status_code == 403
+
+    settings_on = _make_settings(tmp_path, admin_token="super-secret-token")
+    with TestClient(create_app(settings_on)) as client:
+        assert client.post("/admin/auth", json={"cookie": "wr_vid=1; wr_skey=2"}).status_code == 401
+        ok = client.post(
+            "/admin/auth",
+            json={"cookie": "wr_vid=1; wr_skey=new_key"},
+            headers={"X-Admin-Token": "super-secret-token"},
+        )
+        assert ok.status_code == 200
+        health = client.get("/health")
+        assert health.status_code == 200
+        assert health.json()["auth_status"] == "ok"
+
+
+def test_reclean_from_stored_raw_html(tmp_path: Path):
+    db = Database(tmp_path / "reclean.db")
+    db.upsert_account("MzA4NDEzNTMyMA==", "MzA4NDEzNTMyMA", "测试号", "essay")
+    db.upsert_article(
+        biz="MzA4NDEzNTMyMA==",
+        guid="g1",
+        canonical_url="https://mp.weixin.qq.com/s/1",
+        title="旧文章",
+        author="测试号",
+        published_at=1735056000,
+        raw_meta_json="{}",
+        raw_html='<div id="js_content"><p>正文</p><p>点个在看</p></div>',
+        clean_html="<p>旧清洗结果</p>",
+        fetch_status="ok",
+    )
+    rows = db.list_articles_for_reclean()
+    assert len(rows) == 1
+    new_clean = clean_content_fragment(rows[0]["raw_html"])
+    db.update_article_clean_html(rows[0]["id"], new_clean)
+    saved = db.list_ok_articles("MzA4NDEzNTMyMA==")[0]
+    assert "正文" in saved["clean_html"]
+    assert "点个在看" not in saved["clean_html"]
+
+
+def test_admin_ui_and_account_check_create_flow(tmp_path: Path):
+    settings = _make_settings(tmp_path, admin_token="secret-ui-token")
+    headers = {"X-Admin-Token": "secret-ui-token"}
+    long_url = (
+        "https://mp.weixin.qq.com/s?__biz=MzA4NDEzNTMyMA==&mid=2650334962&idx=1&sn=abc123"
+    )
+
+    with TestClient(create_app(settings)) as client:
+        ui = client.get("/admin/ui")
+        assert ui.status_code == 200
+        assert "wechat-rss-minimal" in ui.text
+
+        # Without token -> 401
+        assert client.post("/admin/accounts/check", json={"input": long_url}).status_code == 401
+
+        # 1. Check before import -> exists=False
+        chk1 = client.post("/admin/accounts/check", json={"input": long_url}, headers=headers)
+        assert chk1.status_code == 200
+        d1 = chk1.json()
+        assert d1["exists"] is False
+        assert d1["biz"] == "MzA4NDEzNTMyMA=="
+        assert d1["feed_url"].endswith("/feed/MzA4NDEzNTMyMA.xml")
+
+        # 2. Create account -> created=True
+        crt1 = client.post(
+            "/admin/accounts",
+            json={"biz": "MzA4NDEzNTMyMA==", "name": "六神磊磊读金庸", "category": "essay"},
+            headers=headers,
+        )
+        assert crt1.status_code == 200
+        c1 = crt1.json()
+        assert c1["created"] is True
+        assert c1["account"]["feed_url"].endswith("/feed/MzA4NDEzNTMyMA.xml")
+
+        # 3. Check again -> exists=True
+        chk2 = client.post(
+            "/admin/accounts/check", json={"input": "MzA4NDEzNTMyMA=="}, headers=headers
+        )
+        assert chk2.status_code == 200
+        d2 = chk2.json()
+        assert d2["exists"] is True
+        assert d2["account"]["name"] == "六神磊磊读金庸"
+
+        # 4. Duplicate create -> created=False, does not overwrite
+        crt2 = client.post(
+            "/admin/accounts",
+            json={"biz": "MzA4NDEzNTMyMA==", "name": "其他名字", "category": "news_flash"},
+            headers=headers,
+        )
+        assert crt2.status_code == 200
+        c2 = crt2.json()
+        assert c2["created"] is False
+        assert c2["account"]["name"] == "六神磊磊读金庸"
+
+        # 5. List accounts
+        lst = client.get("/admin/accounts", headers=headers)
+        assert lst.status_code == 200
+        assert len(lst.json()["accounts"]) == 1

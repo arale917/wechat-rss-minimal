@@ -1,0 +1,25 @@
+# Local secrets & runtime data
+.env
+.env.*
+!.env.example
+data/
+*.db
+*.db-shm
+*.db-wal
+
+# Private notes, handoff docs & scratch files (not published)
+docs/
+reference/
+tmp/
+*.tar.gz
+
+# Python / uv / OS
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
+dist/
+build/
+*.egg-info/
+.DS_Store
