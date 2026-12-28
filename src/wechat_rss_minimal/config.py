@@ -23,8 +23,12 @@ class Settings(BaseSettings):
     enable_scheduler: bool = True
     sync_interval_hours: float = 6.0
     # Optional comma-separated daily sync times in Asia/Shanghai (e.g. "12:00,00:00").
-    # When set, overrides sync_interval_hours.
+    # When set, overrides sync_interval_hours for accounts using the global schedule.
     sync_times: str = ""
+    # Random jitter (minutes) added to each scheduled wake-up to avoid robotic fixed timing.
+    sync_jitter_minutes: float = 10.0
+    # Optional quiet hours in Asia/Shanghai (e.g. "00:30-07:30"); empty disables quiet hours.
+    quiet_hours: str = ""
     # WeRead /api/mp/cover incremental mode returns the latest 1 article per account.
     max_articles_per_sync: int = 1
     max_feed_items: int = 50
@@ -33,6 +37,11 @@ class Settings(BaseSettings):
     request_delay_max: float = 10.0
     article_delay_min: float = 3.0
     article_delay_max: float = 6.0
+    # Occasional longer pause after every N accounts to break uniform bot-like pacing.
+    long_pause_every_min: int = 8
+    long_pause_every_max: int = 12
+    long_pause_min: float = 20.0
+    long_pause_max: float = 45.0
 
     # Empty means admin HTTP write endpoints are disabled unless allow_anonymous_admin=True.
     admin_token: str = ""
@@ -74,3 +83,26 @@ class Settings(BaseSettings):
                 raise ValueError(f"Invalid SYNC_TIMES entry {item!r}; out of range")
             result.add((hour, minute))
         return sorted(result)
+
+    def parsed_quiet_hours(self) -> tuple[int, int] | None:
+        """Parse QUIET_HOURS (e.g. '00:30-07:30' or '23:30-07:00') into (start_min, end_min)."""
+        raw = self.quiet_hours.strip()
+        if not raw:
+            return None
+        parts = [p.strip() for p in raw.split("-")]
+        if len(parts) != 2:
+            raise ValueError(f"Invalid QUIET_HOURS {raw!r}; expected HH:MM-HH:MM")
+        mins: list[int] = []
+        for part in parts:
+            pieces = part.split(":")
+            if len(pieces) != 2 or not pieces[0].isdigit() or not pieces[1].isdigit():
+                raise ValueError(f"Invalid QUIET_HOURS {raw!r}; expected HH:MM-HH:MM")
+            hour, minute = int(pieces[0]), int(pieces[1])
+            if hour == 24 and minute == 0:
+                hour = 0
+            if not (0 <= hour <= 23 and 0 <= minute <= 59):
+                raise ValueError(f"Invalid QUIET_HOURS {raw!r}; time out of range")
+            mins.append(hour * 60 + minute)
+        if mins[0] == mins[1]:
+            raise ValueError(f"Invalid QUIET_HOURS {raw!r}; start and end cannot be identical")
+        return (mins[0], mins[1])

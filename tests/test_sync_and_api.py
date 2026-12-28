@@ -29,6 +29,7 @@ def _make_settings(
         request_delay_max=0.0,
         article_delay_min=0.0,
         article_delay_max=0.0,
+        long_pause_max=0.0,
         admin_token=admin_token,
         allow_anonymous_admin=allow_anonymous_admin,
         feed_base_url="http://testserver",
@@ -393,3 +394,178 @@ def test_sync_times_parsing_and_next_run_calculation(tmp_path: Path):
     bad = Settings(db_path=str(tmp_path / "t.db"), sync_times="25:99")
     with pytest.raises(ValueError, match="Invalid SYNC_TIMES"):
         bad.parsed_sync_times()
+
+
+def test_quiet_hours_and_per_account_due_scheduling(tmp_path: Path):
+    from datetime import datetime
+
+    import pytest
+
+    from wechat_rss_minimal.app import (
+        _compute_due_accounts_and_wait,
+        _is_in_quiet_hours,
+        _seconds_until_quiet_end,
+    )
+    from wechat_rss_minimal.config import TZ_SHANGHAI, Settings
+
+    # Same-day and overnight quiet hours parsing
+    q_same = Settings(
+        db_path=str(tmp_path / "q1.db"), quiet_hours="01:00-07:30"
+    ).parsed_quiet_hours()
+    assert q_same == (60, 450)
+    assert _is_in_quiet_hours(datetime(2026, 12, 28, 3, 0, tzinfo=TZ_SHANGHAI), q_same) is True
+    assert _is_in_quiet_hours(datetime(2026, 12, 28, 7, 30, tzinfo=TZ_SHANGHAI), q_same) is False
+    assert (
+        _seconds_until_quiet_end(datetime(2026, 12, 28, 6, 30, tzinfo=TZ_SHANGHAI), q_same)
+        == 3600.0
+    )
+
+    q_over = Settings(
+        db_path=str(tmp_path / "q2.db"), quiet_hours="23:30-07:00"
+    ).parsed_quiet_hours()
+    assert q_over == (1410, 420)
+    assert _is_in_quiet_hours(datetime(2026, 12, 28, 23, 45, tzinfo=TZ_SHANGHAI), q_over) is True
+    assert _is_in_quiet_hours(datetime(2026, 12, 28, 6, 59, tzinfo=TZ_SHANGHAI), q_over) is True
+    assert _is_in_quiet_hours(datetime(2026, 12, 28, 12, 0, tzinfo=TZ_SHANGHAI), q_over) is False
+    assert (
+        _seconds_until_quiet_end(datetime(2026, 12, 28, 23, 30, tzinfo=TZ_SHANGHAI), q_over)
+        == 7.5 * 3600.0
+    )
+
+    with pytest.raises(ValueError, match="Invalid QUIET_HOURS"):
+        Settings(db_path=str(tmp_path / "q3.db"), quiet_hours="02:00-02:00").parsed_quiet_hours()
+
+    # Mixed default (6h) and custom (2h) accounts
+    cfg = Settings(
+        db_path=str(tmp_path / "s.db"),
+        sync_interval_hours=6.0,
+        quiet_hours="00:30-07:30",
+    )
+    now = datetime(2026, 12, 28, 12, 0, 0, tzinfo=TZ_SHANGHAI)
+    now_ts = int(now.timestamp())
+    accounts = [
+        {"biz": "biz_default", "sync_interval_hours": None, "last_synced_at": now_ts - 3 * 3600},
+        {"biz": "biz_fast_due", "sync_interval_hours": 2.0, "last_synced_at": now_ts - 2 * 3600},
+        {"biz": "biz_fast_wait", "sync_interval_hours": 2.0, "last_synced_at": now_ts - 3600},
+    ]
+    due, wait_s, _ = _compute_due_accounts_and_wait(accounts, cfg, now=now)
+    assert due == ["biz_fast_due"]
+    assert wait_s == 3600.0
+
+    # Quiet hours defers all accounts
+    quiet_now = datetime(2026, 12, 28, 2, 0, 0, tzinfo=TZ_SHANGHAI)
+    due_q, wait_q, _ = _compute_due_accounts_and_wait(accounts, cfg, now=quiet_now)
+    assert due_q == []
+    assert wait_q == 5.5 * 3600.0
+
+
+@respx.mock
+def test_per_account_interval_patch_migration_and_only_bizs_sync(tmp_path: Path):
+    import sqlite3
+
+    # Verify idempotent migration on legacy accounts table without sync_interval_hours
+    legacy_db_path = tmp_path / "legacy.db"
+    conn = sqlite3.connect(str(legacy_db_path))
+    conn.execute(
+        """
+        CREATE TABLE accounts (
+            biz TEXT PRIMARY KEY,
+            slug TEXT UNIQUE NOT NULL,
+            name TEXT NOT NULL,
+            category TEXT NOT NULL DEFAULT 'WeChat',
+            enabled INTEGER NOT NULL DEFAULT 1,
+            last_synced_at INTEGER,
+            last_error TEXT,
+            created_at INTEGER NOT NULL
+        )
+        """
+    )
+    conn.commit()
+    conn.close()
+
+    migrated = Database(legacy_db_path)
+    migrated.upsert_account("MzA4NDEzNTMyMA==", "MzA4NDEzNTMyMA", "旧号")
+    migrated.update_account_sync_interval("MzA4NDEzNTMyMA==", 2.0)
+    assert migrated.get_account_by_slug("MzA4NDEzNTMyMA")["sync_interval_hours"] == 2.0
+
+    # Verify PATCH API validation + setting + resetting to null
+    settings = _make_settings(tmp_path, admin_token="freq-token")
+    headers = {"X-Admin-Token": "freq-token"}
+    db = Database(settings.db_path)
+    db.upsert_account("MzA4NDEzNTMyMA==", "MzA4NDEzNTMyMA", "高频号")
+    db.upsert_account("MzA5NTQ0NjU3Mw==", "MzA5NTQ0NjU3Mw", "普通号")
+    db.set_auth("wr_vid=1001; wr_skey=skey; wr_rt=rt")
+
+    with TestClient(create_app(settings)) as client:
+        assert (
+            client.patch("/admin/accounts/MzA4NDEzNTMyMA", json={}, headers=headers).status_code
+            == 400
+        )
+        # Invalid interval with name must not partially rename the account.
+        assert (
+            client.patch(
+                "/admin/accounts/MzA4NDEzNTMyMA",
+                json={"name": "不应生效", "sync_interval_hours": 0.1},
+                headers=headers,
+            ).status_code
+            == 400
+        )
+        assert db.get_account_by_slug("MzA4NDEzNTMyMA")["name"] == "高频号"
+        assert (
+            client.patch(
+                "/admin/accounts/MzA4NDEzNTMyMA",
+                json={"sync_interval_hours": 0.1},
+                headers=headers,
+            ).status_code
+            == 400
+        )
+        assert (
+            client.patch(
+                "/admin/accounts/MzA4NDEzNTMyMA",
+                json={"sync_interval_hours": 200},
+                headers=headers,
+            ).status_code
+            == 400
+        )
+        p1 = client.patch(
+            "/admin/accounts/MzA4NDEzNTMyMA",
+            json={"sync_interval_hours": 2},
+            headers=headers,
+        )
+        assert p1.status_code == 200
+        assert p1.json()["account"]["sync_interval_hours"] == 2.0
+
+        p2 = client.patch(
+            "/admin/accounts/MzA4NDEzNTMyMA",
+            json={"sync_interval_hours": None},
+            headers=headers,
+        )
+        assert p2.status_code == 200
+        assert p2.json()["account"]["sync_interval_hours"] is None
+
+        ui = client.get("/admin/ui")
+        assert "data-freq-slug" in ui.text
+
+    # Verify sync_all(only_bizs=...) syncs only targeted account
+    cover_route = respx.get(WEREAD_COVER_URL).mock(
+        return_value=httpx.Response(
+            200,
+            json={"reviewId": "r_only_1", "title": "只抓这一个", "url": "https://mp.weixin.qq.com/s/only1"},
+        )
+    )
+    respx.get(WEREAD_CONTENT_URL).mock(
+        return_value=httpx.Response(
+            200,
+            headers={"Content-Type": "text/html; charset=utf-8"},
+            text=(
+                '<html><script>var ct="1735056000";</script>'
+                '<body><div id="js_content"><p>内容</p></div></body></html>'
+            ),
+        )
+    )
+    with WeReadClient() as wx:
+        res = sync_all(db, wx, settings, only_bizs={"MzA4NDEzNTMyMA=="})
+    assert res["status"] == "ok"
+    assert len(res["accounts"]) == 1
+    assert res["accounts"][0]["biz"] == "MzA4NDEzNTMyMA=="
+    assert cover_route.call_count == 1

@@ -14,6 +14,7 @@ CREATE TABLE IF NOT EXISTS accounts (
     name TEXT NOT NULL,
     category TEXT NOT NULL DEFAULT 'WeChat',
     enabled INTEGER NOT NULL DEFAULT 1,
+    sync_interval_hours REAL,
     last_synced_at INTEGER,
     last_error TEXT,
     created_at INTEGER NOT NULL
@@ -81,6 +82,9 @@ class Database:
     def init_schema(self) -> None:
         with self.connect() as conn:
             conn.executescript(SCHEMA_SQL)
+            cols = {r["name"] for r in conn.execute("PRAGMA table_info(accounts)").fetchall()}
+            if "sync_interval_hours" not in cols:
+                conn.execute("ALTER TABLE accounts ADD COLUMN sync_interval_hours REAL")
 
     # --- Accounts ---
 
@@ -140,6 +144,17 @@ class Database:
             conn.execute(
                 "UPDATE accounts SET name = ? WHERE biz = ?",
                 (cleaned, biz),
+            )
+            row = conn.execute("SELECT * FROM accounts WHERE biz = ?", (biz,)).fetchone()
+            return dict(row) if row else None
+
+    def update_account_sync_interval(
+        self, biz: str, sync_interval_hours: float | None
+    ) -> dict[str, Any] | None:
+        with self.connect() as conn:
+            conn.execute(
+                "UPDATE accounts SET sync_interval_hours = ? WHERE biz = ?",
+                (sync_interval_hours, biz),
             )
             row = conn.execute("SELECT * FROM accounts WHERE biz = ?", (biz,)).fetchone()
             return dict(row) if row else None

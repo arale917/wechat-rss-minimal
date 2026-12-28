@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import hmac
 import logging
+import random
 import re
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
@@ -115,8 +116,9 @@ class AccountCreatePayload(BaseModel):
     sync_now: bool = False
 
 
-class AccountRenamePayload(BaseModel):
-    name: str
+class AccountUpdatePayload(BaseModel):
+    name: str | None = None
+    sync_interval_hours: float | None = None
 
 
 class AccountBatchImportPayload(BaseModel):
@@ -150,53 +152,187 @@ def _seconds_until_next_sync_time(
     return wait_seconds, next_run
 
 
+def _is_in_quiet_hours(dt: datetime, quiet: tuple[int, int]) -> bool:
+    """Return True if `dt` (in Asia/Shanghai) falls inside quiet window [start_min, end_min)."""
+    local = dt.astimezone(TZ_SHANGHAI)
+    cur_min = local.hour * 60 + local.minute
+    start_min, end_min = quiet
+    if start_min < end_min:
+        return start_min <= cur_min < end_min
+    return cur_min >= start_min or cur_min < end_min
+
+
+def _seconds_until_quiet_end(dt: datetime, quiet: tuple[int, int]) -> float:
+    """Return seconds from `dt` until quiet hours end in Asia/Shanghai (at least 1.0s)."""
+    local = dt.astimezone(TZ_SHANGHAI)
+    _, end_min = quiet
+    end_hour, end_minute = divmod(end_min, 60)
+    target = datetime(
+        local.year, local.month, local.day, end_hour, end_minute, 0, tzinfo=TZ_SHANGHAI
+    )
+    if target <= local:
+        target += timedelta(days=1)
+    return max(1.0, (target - local).total_seconds())
+
+
+def _compute_due_accounts_and_wait(
+    accounts: list[dict[str, Any]],
+    settings: Settings,
+    now: datetime | None = None,
+    *,
+    next_global_run: datetime | None = None,
+) -> tuple[list[str], float, datetime | None]:
+    """Compute which accounts are due to sync and how long to wait until the next wake-up."""
+    current = (now or datetime.now(TZ_SHANGHAI)).astimezone(TZ_SHANGHAI)
+    default_interval_s = max(60.0, settings.sync_interval_hours * 3600.0)
+    quiet = settings.parsed_quiet_hours()
+    fixed_times = settings.parsed_sync_times()
+
+    if fixed_times and next_global_run is None:
+        _, next_global_run = _seconds_until_next_sync_time(fixed_times, now=current)
+
+    if quiet is not None and _is_in_quiet_hours(current, quiet):
+        return ([], _seconds_until_quiet_end(current, quiet), next_global_run)
+
+    now_ts = current.timestamp()
+    due_bizs: list[str] = []
+    min_wait: float | None = None
+    global_accounts: list[dict[str, Any]] = []
+
+    for acc in accounts:
+        custom_hours = acc.get("sync_interval_hours")
+        if custom_hours is not None:
+            interval_s = max(1800.0, float(custom_hours) * 3600.0)
+            last_ts = acc.get("last_synced_at")
+            if not last_ts or now_ts >= float(last_ts) + interval_s:
+                due_bizs.append(acc["biz"])
+                min_wait = interval_s if min_wait is None else min(min_wait, interval_s)
+            else:
+                remaining = float(last_ts) + interval_s - now_ts
+                min_wait = remaining if min_wait is None else min(min_wait, remaining)
+        else:
+            global_accounts.append(acc)
+
+    if fixed_times:
+        assert next_global_run is not None
+        if current >= next_global_run:
+            for acc in global_accounts:
+                due_bizs.append(acc["biz"])
+            _, next_global_run = _seconds_until_next_sync_time(fixed_times, now=current)
+        if global_accounts:
+            global_wait = max(1.0, (next_global_run - current).total_seconds())
+            min_wait = global_wait if min_wait is None else min(min_wait, global_wait)
+    else:
+        for acc in global_accounts:
+            last_ts = acc.get("last_synced_at")
+            if not last_ts or now_ts >= float(last_ts) + default_interval_s:
+                due_bizs.append(acc["biz"])
+                min_wait = (
+                    default_interval_s
+                    if min_wait is None
+                    else min(min_wait, default_interval_s)
+                )
+            else:
+                remaining = float(last_ts) + default_interval_s - now_ts
+                min_wait = remaining if min_wait is None else min(min_wait, remaining)
+
+    wait_seconds = max(60.0, min_wait if min_wait is not None else default_interval_s)
+    return (due_bizs, wait_seconds, next_global_run)
+
+
 async def _scheduler_loop(db: Database, settings: Settings, stop_event: asyncio.Event) -> None:
     fixed_times = settings.parsed_sync_times()
-    interval_seconds = max(60.0, settings.sync_interval_hours * 3600.0)
+    quiet = settings.parsed_quiet_hours()
+    jitter_max_s = max(0.0, settings.sync_jitter_minutes * 60.0)
+    default_interval_s = max(60.0, settings.sync_interval_hours * 3600.0)
+
     if fixed_times:
         labels = ", ".join(f"{h:02d}:{m:02d}" for h, m in fixed_times)
-        logger.info("Background sync scheduler enabled (daily Asia/Shanghai times: %s)", labels)
+        schedule_desc = f"daily Asia/Shanghai times: {labels}"
     else:
-        logger.info(
-            "Background sync scheduler enabled (interval=%.1fh)",
-            settings.sync_interval_hours,
-        )
+        schedule_desc = f"interval={settings.sync_interval_hours:.1f}h"
+    logger.info(
+        "Background sync scheduler enabled (%s, jitter=0..%.0fm, quiet_hours=%s)",
+        schedule_desc,
+        settings.sync_jitter_minutes,
+        settings.quiet_hours or "off",
+    )
+
+    next_global_run: datetime | None = None
+    if fixed_times:
+        _, next_global_run = _seconds_until_next_sync_time(fixed_times)
 
     while not stop_event.is_set():
-        if fixed_times:
-            wait_seconds, next_run = _seconds_until_next_sync_time(fixed_times)
-            logger.info(
-                "Next scheduled sync at %s (in %.0fs)",
-                next_run.strftime("%Y-%m-%d %H:%M:%S %z"),
-                wait_seconds,
-            )
-        else:
-            wait_seconds = interval_seconds
+        accounts = db.list_accounts(enabled_only=True)
+        due_bizs, wait_seconds, next_global_run = _compute_due_accounts_and_wait(
+            accounts, settings, next_global_run=next_global_run
+        )
 
-        try:
-            await asyncio.wait_for(stop_event.wait(), timeout=wait_seconds)
-            break
-        except TimeoutError:
-            pass
+        if not due_bizs:
+            jitter_s = random.uniform(0.0, jitter_max_s) if jitter_max_s > 0 else 0.0
+            sleep_s = wait_seconds + jitter_s
+            logger.info("No accounts due; next scheduler wake-up in %.0fs", sleep_s)
+            try:
+                await asyncio.wait_for(stop_event.wait(), timeout=sleep_s)
+                break
+            except TimeoutError:
+                continue
 
         auth = db.get_auth()
         if auth["status"] == "unconfigured":
             logger.info("Skipping scheduled sync: auth not configured")
-            continue
+            idle_wait = max(300.0, min(default_interval_s, 1800.0))
+            try:
+                await asyncio.wait_for(stop_event.wait(), timeout=idle_wait)
+                break
+            except TimeoutError:
+                continue
         if auth["status"] in ("expired", "rate_limited"):
             logger.warning(
                 "Skipping scheduled sync: auth_status=%s (%s)",
                 auth["status"],
                 auth["last_error"],
             )
-            continue
+            idle_wait = max(300.0, min(default_interval_s, 1800.0))
+            try:
+                await asyncio.wait_for(stop_event.wait(), timeout=idle_wait)
+                break
+            except TimeoutError:
+                continue
 
         try:
             with WeReadClient() as client:
-                summary = await asyncio.to_thread(sync_all, db, client, settings)
-            logger.info("Scheduled sync finished: status=%s", summary["status"])
+                summary = await asyncio.to_thread(
+                    sync_all, db, client, settings, only_bizs=set(due_bizs)
+                )
+            logger.info(
+                "Scheduled sync finished for %d due account(s): status=%s",
+                len(due_bizs),
+                summary["status"],
+            )
         except Exception:
             logger.exception("Scheduled sync crashed")
+
+        refreshed_accounts = db.list_accounts(enabled_only=True)
+        _, next_wait, next_global_run = _compute_due_accounts_and_wait(
+            refreshed_accounts, settings, next_global_run=next_global_run
+        )
+        # Re-check quiet hours label isn't needed here; jitter breaks fixed timing.
+        jitter_s = random.uniform(0.0, jitter_max_s) if jitter_max_s > 0 else 0.0
+        sleep_s = next_wait + jitter_s
+        if quiet is not None:
+            logger.info(
+                "Next scheduled sync check in %.0fs (quiet_hours=%s)",
+                sleep_s,
+                settings.quiet_hours,
+            )
+        else:
+            logger.info("Next scheduled sync check in %.0fs", sleep_s)
+        try:
+            await asyncio.wait_for(stop_event.wait(), timeout=sleep_s)
+            break
+        except TimeoutError:
+            pass
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:
@@ -320,6 +456,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             "name": acc["name"],
             "category": acc["category"],
             "enabled": bool(acc.get("enabled", 1)),
+            "sync_interval_hours": acc.get("sync_interval_hours"),
             "article_count": acc.get("article_count", 0),
             "last_synced_at": acc.get("last_synced_at"),
             "feed_url": f"{cfg.normalized_feed_base_url}/feed/{slug}.xml",
@@ -433,17 +570,46 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         }
 
     @app.patch("/admin/accounts/{slug}", dependencies=[Depends(require_admin)])
-    def rename_account_endpoint(slug: str, payload: AccountRenamePayload) -> dict[str, Any]:
-        new_name = payload.name.strip()
-        if not new_name:
-            raise HTTPException(status_code=400, detail="公众号名称不能为空")
-        if len(new_name) > 80:
-            raise HTTPException(status_code=400, detail="公众号名称不能超过 80 个字符")
+    def update_account_endpoint(slug: str, payload: AccountUpdatePayload) -> dict[str, Any]:
+        has_name = "name" in payload.model_fields_set
+        has_interval = "sync_interval_hours" in payload.model_fields_set
+        if not has_name and not has_interval:
+            raise HTTPException(status_code=400, detail="请提供 name 或 sync_interval_hours")
+
         existing = db.get_account_by_slug(slug)
         if existing is None:
             raise HTTPException(status_code=404, detail="公众号不存在")
-        updated = db.rename_account(existing["biz"], new_name)
-        assert updated is not None
+
+        # Validate all fields before writing to avoid partial updates on 400 errors.
+        new_name: str | None = None
+        if has_name:
+            new_name = (payload.name or "").strip()
+            if not new_name:
+                raise HTTPException(status_code=400, detail="公众号名称不能为空")
+            if len(new_name) > 80:
+                raise HTTPException(status_code=400, detail="公众号名称不能超过 80 个字符")
+
+        new_interval: float | None = None
+        if has_interval and payload.sync_interval_hours is not None:
+            new_interval = float(payload.sync_interval_hours)
+            if not (0.5 <= new_interval <= 168.0):
+                raise HTTPException(
+                    status_code=400,
+                    detail="sync_interval_hours 需在 0.5 到 168 小时之间，或传 null 恢复默认",
+                )
+
+        updated = existing
+        if has_name:
+            assert new_name is not None
+            res = db.rename_account(existing["biz"], new_name)
+            assert res is not None
+            updated = res
+
+        if has_interval:
+            res = db.update_account_sync_interval(existing["biz"], new_interval)
+            assert res is not None
+            updated = res
+
         ok_articles = db.list_ok_articles(existing["biz"], limit=cfg.max_feed_items)
         updated["article_count"] = len(ok_articles)
         return {"account": _format_account(updated)}

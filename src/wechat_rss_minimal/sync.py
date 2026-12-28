@@ -214,6 +214,7 @@ def sync_all(
     settings: Settings,
     *,
     only_slug: str | None = None,
+    only_bizs: set[str] | None = None,
 ) -> dict[str, Any]:
     """Run one sync cycle across enabled accounts with fail-loudly circuit breaking."""
     auth = db.get_auth()
@@ -229,15 +230,34 @@ def sync_all(
         accounts = [acc]
     else:
         accounts = db.list_accounts(enabled_only=True)
+        if only_bizs is not None:
+            accounts = [acc for acc in accounts if acc["biz"] in only_bizs]
+
+    if len(accounts) > 1:
+        random.shuffle(accounts)
 
     cookie_holder = {"cookie": auth["cookie"]}
     results: list[dict[str, Any]] = []
     aborted_reason: str | None = None
     final_status = "ok"
 
+    long_pause_enabled = (
+        settings.long_pause_max > 0
+        and settings.long_pause_every_max > 0
+        and settings.long_pause_every_min > 0
+    )
+    lo_n = min(settings.long_pause_every_min, settings.long_pause_every_max)
+    hi_n = max(settings.long_pause_every_min, settings.long_pause_every_max)
+    next_long_pause_at = random.randint(lo_n, hi_n) if long_pause_enabled else 0
+
     for i, acc in enumerate(accounts):
         if i > 0:
-            _sleep_random(settings.request_delay_min, settings.request_delay_max)
+            if long_pause_enabled and i == next_long_pause_at:
+                logger.info("Taking a human-like pause after %d accounts", i)
+                _sleep_random(settings.long_pause_min, settings.long_pause_max)
+                next_long_pause_at += random.randint(lo_n, hi_n)
+            else:
+                _sleep_random(settings.request_delay_min, settings.request_delay_max)
         try:
             res = sync_account(
                 db,

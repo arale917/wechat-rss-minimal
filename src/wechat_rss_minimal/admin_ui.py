@@ -270,8 +270,24 @@ ADMIN_UI_HTML = """<!doctype html>
     th { color: var(--muted); font-weight: 600; font-size: 12px; }
     tr:last-child td { border-bottom: none; }
     .acc-name-row { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+    .col-freq { width: 102px; text-align: center; }
     .col-count { width: 84px; text-align: center; }
     .col-act { width: 110px; text-align: right; }
+    .freq-select {
+      font-size: 12px;
+      padding: 4px 6px;
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      background: #fff;
+      color: var(--text);
+      cursor: pointer;
+    }
+    .freq-select.custom {
+      border-color: var(--primary);
+      background: var(--primary-soft, #eff6ff);
+      color: var(--primary);
+      font-weight: 500;
+    }
 
     .toolbar {
       display: flex;
@@ -397,12 +413,13 @@ ADMIN_UI_HTML = """<!doctype html>
         <thead>
           <tr>
             <th>公众号</th>
+            <th class="col-freq">抓取频率</th>
             <th class="col-count">已抓文章</th>
             <th class="col-act">RSS 链接</th>
           </tr>
         </thead>
         <tbody id="accTableBody">
-          <tr><td colspan="3" class="muted">请先连接 ADMIN_TOKEN</td></tr>
+          <tr><td colspan="4" class="muted">请先连接 ADMIN_TOKEN</td></tr>
         </tbody>
       </table>
     </div>
@@ -616,6 +633,29 @@ async function loadAuthStatus() {
   updateHeaderState();
 }
 
+function renderFreqSelect(account) {
+  const presets = [
+    ["", "默认"],
+    ["1", "每 1h"],
+    ["2", "每 2h"],
+    ["3", "每 3h"],
+    ["4", "每 4h"],
+    ["12", "每 12h"],
+    ["24", "每 24h"],
+  ];
+  const raw = account.sync_interval_hours;
+  const curVal = (raw === null || raw === undefined) ? "" : String(Number(raw));
+  const options = presets.slice();
+  if (curVal && !options.some(([v]) => v === curVal)) {
+    options.push([curVal, `每 ${curVal}h`]);
+  }
+  const cls = curVal ? "freq-select custom" : "freq-select";
+  const optsHtml = options
+    .map(([v, label]) => `<option value="${escapeHtml(v)}"${v === curVal ? " selected" : ""}>${escapeHtml(label)}</option>`)
+    .join("");
+  return `<select class="${cls}" data-freq-slug="${escapeHtml(account.slug)}" data-prev-val="${escapeHtml(curVal)}" aria-label="抓取频率">${optsHtml}</select>`;
+}
+
 function renderAccountsTable() {
   const q = $("filterInput").value.trim().toLowerCase();
   const filtered = allAccounts.filter((a) =>
@@ -624,11 +664,11 @@ function renderAccountsTable() {
   $("accCount").textContent = String(allAccounts.length);
   const tbody = $("accTableBody");
   if (!isConnected) {
-    tbody.innerHTML = '<tr><td colspan="3" class="muted">请先连接 ADMIN_TOKEN</td></tr>';
+    tbody.innerHTML = '<tr><td colspan="4" class="muted">请先连接 ADMIN_TOKEN</td></tr>';
     return;
   }
   if (!filtered.length) {
-    tbody.innerHTML = `<tr><td colspan="3" class="muted">${allAccounts.length ? "没有匹配的公众号" : "还没有订阅任何公众号，请在上方粘贴链接生成"}</td></tr>`;
+    tbody.innerHTML = `<tr><td colspan="4" class="muted">${allAccounts.length ? "没有匹配的公众号" : "还没有订阅任何公众号，请在上方粘贴链接生成"}</td></tr>`;
     return;
   }
   tbody.innerHTML = filtered.map((a) => `
@@ -640,6 +680,7 @@ function renderAccountsTable() {
         </div>
         <div class="mono muted">${escapeHtml(a.biz)}</div>
       </td>
+      <td class="col-freq">${renderFreqSelect(a)}</td>
       <td class="col-count">${a.article_count ?? 0}</td>
       <td class="col-act">
         <button type="button" class="sm" data-copy="${escapeHtml(a.feed_url)}">复制 RSS</button>
@@ -981,6 +1022,32 @@ document.addEventListener("click", async (e) => {
       target.disabled = false;
       target.textContent = "立即抓取 1 篇";
     }
+  }
+});
+
+// Delegated change handler for per-account sync frequency
+document.addEventListener("change", async (e) => {
+  const target = e.target;
+  if (!(target instanceof HTMLSelectElement)) return;
+  const slug = target.getAttribute("data-freq-slug");
+  if (!slug) return;
+  const prevVal = target.getAttribute("data-prev-val") || "";
+  const nextVal = target.value;
+  target.disabled = true;
+  try {
+    const res = await apiFetch(`/admin/accounts/${encodeURIComponent(slug)}`, {
+      method: "PATCH",
+      body: JSON.stringify({ sync_interval_hours: nextVal === "" ? null : Number(nextVal) }),
+    });
+    const updated = res.account;
+    allAccounts = allAccounts.map((a) => (a.slug === slug ? updated : a));
+    target.setAttribute("data-prev-val", nextVal);
+    target.className = nextVal ? "freq-select custom" : "freq-select";
+  } catch (err) {
+    target.value = prevVal;
+    alert(`更新抓取频率失败：${err.message}`);
+  } finally {
+    target.disabled = false;
   }
 });
 
