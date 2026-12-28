@@ -490,15 +490,36 @@ async function apiFetch(path, options = {}) {
 }
 
 async function copyText(text, btn) {
-  try {
-    await navigator.clipboard.writeText(text);
-    if (btn) {
-      const old = btn.textContent;
-      btn.textContent = "已复制";
-      setTimeout(() => { btn.textContent = old; }, 1200);
+  let copied = false;
+  if (navigator.clipboard && window.isSecureContext) {
+    try {
+      await navigator.clipboard.writeText(text);
+      copied = true;
+    } catch (_) {}
+  }
+  if (!copied) {
+    const ta = document.createElement("textarea");
+    ta.value = text;
+    ta.setAttribute("readonly", "");
+    ta.style.position = "fixed";
+    ta.style.top = "-9999px";
+    ta.style.left = "-9999px";
+    ta.style.opacity = "0";
+    document.body.appendChild(ta);
+    ta.focus();
+    ta.select();
+    ta.setSelectionRange(0, text.length);
+    try {
+      copied = document.execCommand("copy");
+    } catch (_) {
+      copied = false;
     }
-  } catch (_) {
-    prompt("请手动复制：", text);
+    ta.remove();
+  }
+  if (btn) {
+    const old = btn.textContent;
+    btn.textContent = copied ? "已复制" : "复制失败";
+    setTimeout(() => { btn.textContent = old; }, 1200);
   }
 }
 
