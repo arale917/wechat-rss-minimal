@@ -39,7 +39,7 @@
 - **全文输出 & 干净排版**：自动提取 `#js_content` 正文、还原图片 `data-src` 并加 `referrerpolicy="no-referrer"`，输出规范 `mp.weixin.qq.com` 原文链接与真实发布时间（`+0800`）。
 - **免搜索频控，全程网页管理**：直接粘贴 1 个或多个公众号文章链接（推荐含 `__biz=` 的长链，支持换行或空格分隔）或 `__biz` 即可一键生成 RSS（已存在自动去重返回现有链接，批量最多 50 个并支持导出 OPML）；右上角设置弹窗即可完成 `ADMIN_TOKEN` 连接与微信读书 Cookie 更新/续期。
 - **适配主流阅读器**：输出标准 RSS 2.0 与按分类分组的 OPML 2.0，开箱适配 Miniflux、FreshRSS、Follow、NetNewsWire 等。
-- **默认安全**：容器非 root 运行、默认仅绑定 `127.0.0.1:8090`、未设 `ADMIN_TOKEN` 时自动禁用 `/admin/*`、日志自动脱敏 Cookie。
+- **默认安全**：容器非 root 运行、默认仅绑定 `127.0.0.1:8090`、未设 `ADMIN_TOKEN` 时自动禁用 `/admin/*`（纯内网自用可显式开启 `ALLOW_ANONYMOUS_ADMIN=true`）、日志自动脱敏 Cookie。
 
 ### 设计取舍与已知限制（请先了解）
 
@@ -145,7 +145,7 @@ docker compose pull && docker compose up -d
 
 浏览器访问 `http://127.0.0.1:8090/admin/ui`（云端部署访问 `https://<你的域名>/admin/ui`）：
 
-1. 首次打开填入 `ADMIN_TOKEN` 连接服务（连接后自动收起到右上角状态栏）；
+1. 首次打开填入 `ADMIN_TOKEN` 连接服务（自动保存在当前浏览器 `localStorage`，下次打开免重输；纯局域网自用也可在 `.env` 设置 `ALLOW_ANONYMOUS_ADMIN=true` 免密直连）；
 2. 点击右上角 `Cookie` 状态或「设置」，粘贴微信读书 Cookie 并保存（后续也可随时查看状态或一键续期）；
 3. **直接生成 RSS（单条 / 批量合一）**：在主输入框粘贴 1 个或多个微信文章链接 / `__biz`（支持**换行或空格分隔**，单次最多 50 个），点击「生成 RSS 链接」——已存在的公众号会自动返回现有链接，批量提交后可直接「导出本次 OPML」；
 4. 在下方「已订阅公众号」列表可随时搜索、改名、复制 RSS 或「导出全部 OPML」导入阅读器。

@@ -34,8 +34,10 @@ class Settings(BaseSettings):
     article_delay_min: float = 3.0
     article_delay_max: float = 6.0
 
-    # Empty means admin HTTP write endpoints are disabled.
+    # Empty means admin HTTP write endpoints are disabled unless allow_anonymous_admin=True.
     admin_token: str = ""
+    # Explicitly allow /admin/* without ADMIN_TOKEN (for trusted LAN/localhost deployments only).
+    allow_anonymous_admin: bool = False
 
     # Optional Miniflux API integration (base URL without /v1).
     miniflux_url: str = ""

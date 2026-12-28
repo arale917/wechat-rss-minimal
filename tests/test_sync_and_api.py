@@ -17,7 +17,11 @@ from wechat_rss_minimal.weread_client import (
 )
 
 
-def _make_settings(tmp_path: Path, admin_token: str = "") -> Settings:
+def _make_settings(
+    tmp_path: Path,
+    admin_token: str = "",
+    allow_anonymous_admin: bool = False,
+) -> Settings:
     return Settings(
         db_path=str(tmp_path / "test.db"),
         enable_scheduler=False,
@@ -26,6 +30,7 @@ def _make_settings(tmp_path: Path, admin_token: str = "") -> Settings:
         article_delay_min=0.0,
         article_delay_max=0.0,
         admin_token=admin_token,
+        allow_anonymous_admin=allow_anonymous_admin,
         feed_base_url="http://testserver",
     )
 
@@ -120,10 +125,25 @@ def test_admin_api_disabled_by_default_and_protected_when_enabled(tmp_path: Path
     settings_off = _make_settings(tmp_path, admin_token="")
     with TestClient(create_app(settings_off)) as client:
         assert client.post("/admin/auth", json={"cookie": "wr_vid=1; wr_skey=2"}).status_code == 403
+        ui = client.get("/admin/ui")
+        assert "const ANONYMOUS_ADMIN = false;" in ui.text
+        assert "localStorage" in ui.text
+        assert "sessionStorage" not in ui.text
 
-    settings_on = _make_settings(tmp_path, admin_token="super-secret-token")
+    settings_anon = _make_settings(tmp_path, admin_token="", allow_anonymous_admin=True)
+    with TestClient(create_app(settings_anon)) as client:
+        assert client.get("/admin/accounts").status_code == 200
+        assert client.post("/admin/auth", json={"cookie": "wr_vid=1; wr_skey=2"}).status_code == 200
+        ui = client.get("/admin/ui")
+        assert "const ANONYMOUS_ADMIN = true;" in ui.text
+
+    # When ADMIN_TOKEN is set, it always takes precedence over allow_anonymous_admin.
+    settings_on = _make_settings(
+        tmp_path, admin_token="super-secret-token", allow_anonymous_admin=True
+    )
     with TestClient(create_app(settings_on)) as client:
         assert client.post("/admin/auth", json={"cookie": "wr_vid=1; wr_skey=2"}).status_code == 401
+        assert "const ANONYMOUS_ADMIN = false;" in client.get("/admin/ui").text
         ok = client.post(
             "/admin/auth",
             json={"cookie": "wr_vid=1; wr_skey=new_key"},

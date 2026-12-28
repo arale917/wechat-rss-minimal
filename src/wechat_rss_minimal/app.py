@@ -236,10 +236,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.state.db = db
 
     def require_admin(x_admin_token: str | None = Header(default=None)) -> None:
-        if not cfg.admin_token:
-            raise HTTPException(status_code=403, detail="Admin API disabled (ADMIN_TOKEN not set)")
-        if not x_admin_token or not hmac.compare_digest(x_admin_token, cfg.admin_token):
-            raise HTTPException(status_code=401, detail="Invalid X-Admin-Token")
+        if cfg.admin_token:
+            if not x_admin_token or not hmac.compare_digest(x_admin_token, cfg.admin_token):
+                raise HTTPException(status_code=401, detail="Invalid X-Admin-Token")
+            return
+        if cfg.allow_anonymous_admin:
+            return
+        raise HTTPException(status_code=403, detail="Admin API disabled (ADMIN_TOKEN not set)")
 
     @app.get("/health")
     def health() -> JSONResponse:
@@ -306,7 +309,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @app.get("/admin/ui")
     def admin_ui() -> HTMLResponse:
-        return HTMLResponse(content=ADMIN_UI_HTML)
+        anonymous = "true" if (not cfg.admin_token and cfg.allow_anonymous_admin) else "false"
+        return HTMLResponse(content=ADMIN_UI_HTML.replace("__ANONYMOUS_ADMIN__", anonymous))
 
     def _format_account(acc: dict[str, Any]) -> dict[str, Any]:
         slug = acc["slug"]

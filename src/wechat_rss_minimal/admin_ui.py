@@ -347,7 +347,7 @@ ADMIN_UI_HTML = """<!doctype html>
   <!-- Inline Connect Banner (auto-hides once connected) -->
   <div id="connectBanner" class="banner">
     <div class="banner-inline">
-      <input id="quickTokenInput" type="password" placeholder="输入 .env 中的 ADMIN_TOKEN 连接服务（仅保存在当前会话）" />
+      <input id="quickTokenInput" type="password" placeholder="输入 .env 中的 ADMIN_TOKEN 连接服务（保存在当前浏览器）" />
       <button id="quickConnectBtn" class="primary" type="button">连接</button>
     </div>
     <div id="quickTokenMsg" class="muted hidden" style="width:100%;"></div>
@@ -424,7 +424,7 @@ ADMIN_UI_HTML = """<!doctype html>
         <button id="modalConnectBtn" class="primary" type="button">连接</button>
         <button id="disconnectBtn" class="sm" type="button">断开</button>
       </div>
-      <div id="modalTokenMsg" class="muted" style="margin-top:6px;">仅保存在当前浏览器标签页的 sessionStorage 中。</div>
+      <div id="modalTokenMsg" class="muted" style="margin-top:6px;">保存在当前浏览器的 localStorage 中，下次打开自动连接。</div>
     </div>
 
     <div class="modal-section">
@@ -448,6 +448,7 @@ ADMIN_UI_HTML = """<!doctype html>
 
 <script>
 const STORAGE_KEY = "wechat_rss_admin_token";
+const ANONYMOUS_ADMIN = __ANONYMOUS_ADMIN__;
 let isConnected = false;
 let authStatus = "unknown";
 let allAccounts = [];
@@ -456,7 +457,7 @@ let lastBatchOpml = "";
 const $ = (id) => document.getElementById(id);
 
 function getToken() {
-  return sessionStorage.getItem(STORAGE_KEY) || $("modalTokenInput").value.trim() || $("quickTokenInput").value.trim() || "";
+  return localStorage.getItem(STORAGE_KEY) || $("modalTokenInput").value.trim() || $("quickTokenInput").value.trim() || "";
 }
 
 function escapeHtml(str) {
@@ -475,10 +476,9 @@ function formatTs(ts) {
 
 async function apiFetch(path, options = {}) {
   const token = getToken();
-  const headers = Object.assign(
-    { "Content-Type": "application/json", "X-Admin-Token": token },
-    options.headers || {}
-  );
+  const baseHeaders = { "Content-Type": "application/json" };
+  if (token) baseHeaders["X-Admin-Token"] = token;
+  const headers = Object.assign(baseHeaders, options.headers || {});
   const resp = await fetch(path, Object.assign({}, options, { headers }));
   let data = null;
   try { data = await resp.json(); } catch (_) {}
@@ -534,7 +534,7 @@ function updateHeaderState() {
   const tokenText = $("tokenPillText");
   if (isConnected) {
     tokenDot.className = "dot ok";
-    tokenText.textContent = "已连接";
+    tokenText.textContent = ANONYMOUS_ADMIN ? "已连接（免密）" : "已连接";
     $("connectBanner").classList.add("hidden");
   } else {
     tokenDot.className = "dot warn";
@@ -629,29 +629,33 @@ function renderAccountsTable() {
 
 async function connectAndLoad(rawToken) {
   const token = (rawToken ?? getToken()).trim();
-  if (!token) {
+  if (!token && !ANONYMOUS_ADMIN) {
     isConnected = false;
     updateHeaderState();
     renderAccountsTable();
     return false;
   }
-  sessionStorage.setItem(STORAGE_KEY, token);
-  $("modalTokenInput").value = token;
-  $("quickTokenInput").value = token;
+  if (token) {
+    localStorage.setItem(STORAGE_KEY, token);
+    $("modalTokenInput").value = token;
+    $("quickTokenInput").value = token;
+  }
 
   try {
     const data = await apiFetch("/admin/accounts", { method: "GET" });
     isConnected = true;
     allAccounts = data.accounts || [];
     $("quickTokenMsg").classList.add("hidden");
-    $("modalTokenMsg").textContent = `已连接，当前共 ${allAccounts.length} 个公众号。`;
+    $("modalTokenMsg").textContent = ANONYMOUS_ADMIN
+      ? `已连接（局域网免密模式），当前共 ${allAccounts.length} 个公众号。`
+      : `已连接，当前共 ${allAccounts.length} 个公众号。`;
     $("modalTokenMsg").style.color = "var(--ok)";
     renderAccountsTable();
     await loadAuthStatus();
     return true;
   } catch (err) {
     isConnected = false;
-    sessionStorage.removeItem(STORAGE_KEY);
+    localStorage.removeItem(STORAGE_KEY);
     const errText = `连接失败：${err.message}`;
     $("quickTokenMsg").textContent = errText;
     $("quickTokenMsg").style.color = "var(--err)";
@@ -819,13 +823,13 @@ $("modalTokenInput").addEventListener("keydown", (e) => {
   if (e.key === "Enter") connectAndLoad($("modalTokenInput").value);
 });
 $("disconnectBtn").addEventListener("click", () => {
-  sessionStorage.removeItem(STORAGE_KEY);
+  localStorage.removeItem(STORAGE_KEY);
   $("modalTokenInput").value = "";
   $("quickTokenInput").value = "";
   isConnected = false;
   authStatus = "unknown";
   allAccounts = [];
-  $("modalTokenMsg").textContent = "已断开当前会话。";
+  $("modalTokenMsg").textContent = "已清除本地保存的 Token。";
   $("modalTokenMsg").style.color = "var(--muted)";
   updateHeaderState();
   renderAccountsTable();
@@ -959,9 +963,11 @@ document.addEventListener("click", async (e) => {
   }
 });
 
-// Auto-connect if token exists in sessionStorage
-const saved = sessionStorage.getItem(STORAGE_KEY);
-if (saved) {
+// Auto-connect if anonymous admin is enabled or token exists in localStorage
+const saved = localStorage.getItem(STORAGE_KEY);
+if (ANONYMOUS_ADMIN) {
+  connectAndLoad("");
+} else if (saved) {
   connectAndLoad(saved);
 } else {
   updateHeaderState();
