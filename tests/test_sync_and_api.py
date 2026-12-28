@@ -283,6 +283,13 @@ def test_admin_ui_and_account_check_create_flow(tmp_path: Path):
         assert bd["created_count"] == 2
         assert bd["existed_count"] == 1
         assert bd["error_count"] == 0
+        # Unnamed account falls back to slug[:8] without redundant "公众号_" prefix
+        unnamed_row = next(
+            r
+            for r in bd["results"]
+            if r["status"] == "created" and r["account"]["slug"] == "MzI1OTAwNDc1MA"
+        )
+        assert unnamed_row["account"]["name"] == "MzI1OTAw"
         assert "<opml" in bd["batch_opml_xml"]
         assert "自定义名称号" in bd["batch_opml_xml"]
         assert 'title="WeChat"' in bd["batch_opml_xml"]
@@ -319,7 +326,7 @@ def test_auth_refresh_endpoint_and_auto_rename_from_cover(tmp_path: Path):
     headers = {"X-Admin-Token": "secret-refresh-token"}
     db = Database(settings.db_path)
     db.set_auth("wr_vid=1001; wr_skey=old_key; wr_rt=rt1")
-    db.upsert_account("MzA4NDEzNTMyMA==", "MzA4NDEzNTMyMA", "公众号_MzA4NDEz")
+    db.upsert_account("MzA4NDEzNTMyMA==", "MzA4NDEzNTMyMA", "MzA4NDEz")
 
     respx.get(WEREAD_RENEWAL_URL).mock(
         return_value=httpx.Response(
@@ -702,8 +709,10 @@ def test_delete_account_cascades_and_admin_ui_ux_elements(tmp_path: Path):
             "schedulerStatusStrip",
             "data-delete-slug",
             "data-row-sync-slug",
+            "singleResultName",
         ):
             assert needle in ui
+        assert "立即抓取 1 篇" not in ui
         assert "prompt(" not in ui
         assert "confirm(" not in ui
         assert "alert(" not in ui

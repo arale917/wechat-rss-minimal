@@ -796,7 +796,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                     )
                     continue
 
-                final_name = resolved_name or f"公众号_{slug[:8]}"
+                final_name = resolved_name or slug[:8]
                 created_acc = db.upsert_account(
                     biz=biz, slug=slug, name=final_name, category=row_cat
                 )

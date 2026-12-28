@@ -10,7 +10,7 @@ from wechat_rss_minimal.cleaner import ArticleFetchError, extract_and_clean_arti
 from wechat_rss_minimal.config import Settings
 from wechat_rss_minimal.db import Database
 from wechat_rss_minimal.rss import make_stable_guid
-from wechat_rss_minimal.url_utils import biz_to_mp_wxs, normalize_wechat_url
+from wechat_rss_minimal.url_utils import biz_to_mp_wxs, biz_to_slug, normalize_wechat_url
 from wechat_rss_minimal.weread_client import (
     AuthExpiredError,
     RateLimitError,
@@ -69,8 +69,14 @@ def sync_account(
         on_cookie_updated=_on_cookie_updated,
     )
 
+    slug = str(account.get("slug") or biz_to_slug(biz))
     cover_name = str(cover.get("name") or "").strip()
-    if cover_name and (name == biz or name.startswith("公众号_")):
+    if cover_name and (
+        name == biz
+        or name == slug
+        or name == slug[:8]
+        or name.startswith("公众号_")
+    ):
         db.rename_account(biz, cover_name)
         name = cover_name
 

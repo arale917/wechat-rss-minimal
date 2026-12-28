@@ -1209,19 +1209,15 @@ function renderGenerateResult(data) {
     const badge = isNew
       ? '<span class="badge ok">新增</span>'
       : '<span class="badge warn">已存在</span>';
-    const syncBtn = (authStatus === "ok" && (a.article_count ?? 0) === 0)
-      ? `<button type="button" class="sm" data-sync-slug="${escapeHtml(a.slug)}">立即抓取 1 篇</button>`
-      : "";
 
     box.className = "box ok";
     box.innerHTML = `
       <div class="row" style="justify-content:space-between;">
         <div class="row">
-          <strong>${escapeHtml(a.name)}</strong>
+          <strong id="singleResultName">${escapeHtml(a.name)}</strong>
           ${badge}
-          <span class="muted">已抓 ${a.article_count ?? 0} 篇</span>
+          <span id="singleResultCount" class="muted">已抓 ${a.article_count ?? 0} 篇</span>
         </div>
-        ${syncBtn}
       </div>
       <div class="feed-bar">
         <code class="mono">${escapeHtml(a.feed_url)}</code>
@@ -1316,6 +1312,61 @@ async function handleGenerate() {
     });
     renderGenerateResult(data);
     await connectAndLoad();
+
+    // Auto-fetch latest 1 article (and resolve real account name) for single-account additions.
+    const results = data.results || [];
+    const single = results.length === 1 ? results[0] : null;
+    if (
+      single &&
+      (single.status === "created" || single.status === "existed") &&
+      single.account &&
+      (single.account.article_count ?? 0) === 0
+    ) {
+      const slug = single.account.slug;
+      const note = $("singleSyncNote");
+      if (authStatus !== "ok") {
+        if (note) {
+          note.textContent = "已生成 RSS 链接；配置微信读书 Cookie 后将自动抓取文章并识别名称。";
+          note.classList.remove("hidden");
+        }
+      } else {
+        if (note) {
+          note.textContent = "正在自动抓取最新 1 篇并识别公众号名称...";
+          note.classList.remove("hidden");
+        }
+        try {
+          const syncRes = await apiFetch(`/admin/sync?slug=${encodeURIComponent(slug)}`, {
+            method: "POST",
+          });
+          await connectAndLoad();
+          const refreshed = allAccounts.find((x) => x.slug === slug);
+          const syncAcc = (syncRes.accounts || [])[0] || {};
+          const displayName = refreshed?.name || syncAcc.name || single.account.name;
+          const displayCount = refreshed?.article_count ?? syncAcc.fetched ?? 0;
+          const nameEl = $("singleResultName");
+          const countEl = $("singleResultCount");
+          if (nameEl) nameEl.textContent = displayName;
+          if (countEl) countEl.textContent = `已抓 ${displayCount} 篇`;
+
+          if (note) {
+            if (syncRes.status === "ok" && (syncAcc.fetched ?? 0) > 0) {
+              const renamed = displayName && displayName !== single.account.name;
+              note.textContent = renamed
+                ? `已自动抓取最新 ${syncAcc.fetched} 篇并识别公众号名称。`
+                : `已自动抓取最新 ${syncAcc.fetched} 篇。`;
+            } else if (syncRes.status !== "ok") {
+              note.textContent = `已生成 RSS 链接；暂未抓到最新文章（${syncRes.status}${syncRes.error ? `：${syncRes.error}` : ""}），将在后台定时重试。`;
+            } else {
+              note.textContent = "已生成 RSS 链接；暂未抓到最新文章（将在后台定时同步，也可稍后在下方点「抓一次」）。";
+            }
+          }
+        } catch (_) {
+          if (note) {
+            note.textContent = "已生成 RSS 链接；暂未抓到最新文章（将在后台定时同步，也可稍后在下方点「抓一次」）。";
+          }
+        }
+      }
+    }
   } catch (err) {
     box.className = "box err";
     box.textContent = `生成失败：${err.message}`;
@@ -1608,40 +1659,6 @@ document.addEventListener("click", async (e) => {
       target.textContent = "抓一次";
     }
     return;
-  }
-
-  const syncSlug = target.getAttribute("data-sync-slug");
-  if (syncSlug) {
-    target.disabled = true;
-    target.textContent = "抓取中...";
-    const note = $("singleSyncNote");
-    if (note) {
-      note.textContent = "正在通过微信读书抓取最新 1 篇文章...";
-      note.style.color = "var(--muted)";
-      note.classList.remove("hidden");
-    }
-    try {
-      const res = await apiFetch(`/admin/sync?slug=${encodeURIComponent(syncSlug)}`, {
-        method: "POST",
-      });
-      if (note) {
-        const acc = (res.accounts || [])[0] || {};
-        note.textContent = res.status === "ok"
-          ? `抓取完成：新增 ${acc.fetched ?? 0} 篇，跳过 ${acc.skipped ?? 0} 篇${acc.name ? `（名称已同步为 ${acc.name}）` : ""}`
-          : `抓取结束（状态：${res.status}）${res.error ? `：${res.error}` : ""}`;
-      }
-      showToast(res.status === "ok" ? "抓取完成" : `抓取结束（${res.status}）`, res.status === "ok" ? "ok" : "err");
-      await connectAndLoad();
-    } catch (err) {
-      if (note) {
-        note.textContent = `抓取失败：${err.message}`;
-        note.style.color = "var(--err)";
-      }
-      showToast(`抓取失败：${err.message}`, "err");
-    } finally {
-      target.disabled = false;
-      target.textContent = "立即抓取 1 篇";
-    }
   }
 });
 
