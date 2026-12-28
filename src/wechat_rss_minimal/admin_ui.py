@@ -460,6 +460,29 @@ ADMIN_UI_HTML = """<!doctype html>
       </div>
       <div id="cookieMsg" class="hidden"></div>
     </div>
+
+    <div class="modal-section">
+      <h3>抓取与输出设置</h3>
+      <div style="margin-bottom:12px;">
+        <label for="settingIntervalInput">默认抓取间隔（小时）</label>
+        <input id="settingIntervalInput" type="number" min="0.5" max="168" step="0.5" placeholder="6" />
+        <div class="muted" style="margin-top:4px;">所有设为“默认”的公众号每隔 N 小时抓取一次（0.5–168），单号自定义频率不受影响。</div>
+      </div>
+      <div style="margin-bottom:12px;">
+        <label for="settingQuietInput">静默时段</label>
+        <input id="settingQuietInput" type="text" class="mono" placeholder="00:30-07:30" />
+        <div class="muted" style="margin-top:4px;">该时间段内暂停自动抓取（北京时间，默认 00:30-07:30 模拟真人作息；留空则全天抓取）。</div>
+      </div>
+      <div style="margin-bottom:12px;">
+        <label for="settingPrefixInput">RSS 标题前缀</label>
+        <input id="settingPrefixInput" type="text" placeholder="公众号-" />
+        <div class="muted" style="margin-top:4px;">显示在 RSS 阅读器中的频道名前缀，留空则直接显示公众号原名。</div>
+      </div>
+      <div class="row">
+        <button id="saveSettingsBtn" class="primary" type="button">保存设置</button>
+      </div>
+      <div id="settingsMsg" class="hidden"></div>
+    </div>
   </div>
 </div>
 
@@ -609,6 +632,15 @@ function updateHeaderState() {
   }
 }
 
+async function loadRuntimeSettings() {
+  try {
+    const d = await apiFetch("/admin/settings", { method: "GET" });
+    $("settingIntervalInput").value = d.sync_interval_hours ?? 6;
+    $("settingQuietInput").value = d.quiet_hours ?? "";
+    $("settingPrefixInput").value = d.feed_title_prefix ?? "";
+  } catch (_) {}
+}
+
 async function loadAuthStatus() {
   try {
     const d = await apiFetch("/admin/auth/status", { method: "GET" });
@@ -713,7 +745,7 @@ async function connectAndLoad(rawToken) {
       : `已连接，当前共 ${allAccounts.length} 个公众号。`;
     $("modalTokenMsg").style.color = "var(--ok)";
     renderAccountsTable();
-    await loadAuthStatus();
+    await Promise.all([loadAuthStatus(), loadRuntimeSettings()]);
     return true;
   } catch (err) {
     isConnected = false;
@@ -957,6 +989,38 @@ $("authRefreshBtn").addEventListener("click", async () => {
   } catch (err) {
     msg.className = "box err";
     msg.textContent = `续期失败：${err.message}`;
+  }
+});
+
+$("saveSettingsBtn").addEventListener("click", async () => {
+  const msg = $("settingsMsg");
+  const intervalVal = Number($("settingIntervalInput").value);
+  if (!Number.isFinite(intervalVal) || intervalVal < 0.5 || intervalVal > 168) {
+    msg.className = "box err";
+    msg.textContent = "默认抓取间隔需在 0.5 到 168 小时之间。";
+    msg.classList.remove("hidden");
+    return;
+  }
+  msg.className = "box";
+  msg.textContent = "正在保存设置...";
+  msg.classList.remove("hidden");
+  try {
+    const d = await apiFetch("/admin/settings", {
+      method: "PUT",
+      body: JSON.stringify({
+        sync_interval_hours: intervalVal,
+        quiet_hours: $("settingQuietInput").value.trim(),
+        feed_title_prefix: $("settingPrefixInput").value,
+      }),
+    });
+    $("settingIntervalInput").value = d.sync_interval_hours;
+    $("settingQuietInput").value = d.quiet_hours;
+    $("settingPrefixInput").value = d.feed_title_prefix;
+    msg.className = "box ok";
+    msg.textContent = "设置已保存并立即生效（无需重启容器）。";
+  } catch (err) {
+    msg.className = "box err";
+    msg.textContent = `保存失败：${err.message}`;
   }
 });
 

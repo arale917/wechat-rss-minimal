@@ -569,3 +569,77 @@ def test_per_account_interval_patch_migration_and_only_bizs_sync(tmp_path: Path)
     assert len(res["accounts"]) == 1
     assert res["accounts"][0]["biz"] == "MzA4NDEzNTMyMA=="
     assert cover_route.call_count == 1
+
+
+def test_runtime_settings_api_persists_and_applies_to_rss_and_opml(tmp_path: Path):
+    settings = _make_settings(tmp_path, admin_token="settings-token")
+    headers = {"X-Admin-Token": "settings-token"}
+    db = Database(settings.db_path)
+    db.upsert_account("MzA4NDEzNTMyMA==", "MzA4NDEzNTMyMA", "测试号")
+
+    with TestClient(create_app(settings)) as client:
+        # Default quiet_hours is 00:30-07:30
+        g1 = client.get("/admin/settings", headers=headers)
+        assert g1.status_code == 200
+        assert g1.json() == {
+            "sync_interval_hours": 6.0,
+            "quiet_hours": "00:30-07:30",
+            "feed_title_prefix": "公众号-",
+        }
+
+        # Invalid interval or quiet hours rejected
+        assert (
+            client.put(
+                "/admin/settings",
+                json={"sync_interval_hours": 0.1, "quiet_hours": "", "feed_title_prefix": ""},
+                headers=headers,
+            ).status_code
+            == 400
+        )
+        assert (
+            client.put(
+                "/admin/settings",
+                json={
+                    "sync_interval_hours": 4,
+                    "quiet_hours": "bad-format",
+                    "feed_title_prefix": "",
+                },
+                headers=headers,
+            ).status_code
+            == 400
+        )
+
+        # Valid update persists and immediately updates /feed/*.xml and /opml.xml
+        u1 = client.put(
+            "/admin/settings",
+            json={
+                "sync_interval_hours": 3.5,
+                "quiet_hours": "01:00-06:30",
+                "feed_title_prefix": "",
+            },
+            headers=headers,
+        )
+        assert u1.status_code == 200
+        assert u1.json() == {
+            "sync_interval_hours": 3.5,
+            "quiet_hours": "01:00-06:30",
+            "feed_title_prefix": "",
+        }
+
+        feed_xml = client.get("/feed/MzA4NDEzNTMyMA.xml").text
+        assert "<title>测试号</title>" in feed_xml
+        assert "公众号-测试号" not in feed_xml
+        opml_xml = client.get("/opml.xml").text
+        assert 'title="测试号"' in opml_xml
+
+        ui = client.get("/admin/ui")
+        assert "settingIntervalInput" in ui.text
+        assert "静默时段" in ui.text
+
+    # Persists across app restarts (same SQLite DB)
+    with TestClient(create_app(settings)) as client2:
+        g2 = client2.get("/admin/settings", headers=headers)
+        assert g2.status_code == 200
+        assert g2.json()["sync_interval_hours"] == 3.5
+        assert g2.json()["quiet_hours"] == "01:00-06:30"
+        assert g2.json()["feed_title_prefix"] == ""

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import sqlite3
 import time
 from collections.abc import Iterator
@@ -353,6 +354,22 @@ class Database:
 
     def set_last_sync_at(self, ts: int | None = None) -> None:
         self.set_state("last_sync_at", str(ts if ts is not None else _now_ts()))
+
+    def get_runtime_settings(self) -> dict[str, Any]:
+        raw = self.get_state("runtime_settings")
+        if not raw:
+            return {}
+        try:
+            data = json.loads(raw)
+            return data if isinstance(data, dict) else {}
+        except ValueError:
+            return {}
+
+    def set_runtime_settings(self, updates: dict[str, Any]) -> dict[str, Any]:
+        merged = self.get_runtime_settings()
+        merged.update(updates)
+        self.set_state("runtime_settings", json.dumps(merged, ensure_ascii=False))
+        return merged
 
     def get_health_summary(self) -> dict[str, Any]:
         auth = self.get_auth()

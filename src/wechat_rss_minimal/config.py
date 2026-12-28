@@ -28,7 +28,7 @@ class Settings(BaseSettings):
     # Random jitter (minutes) added to each scheduled wake-up to avoid robotic fixed timing.
     sync_jitter_minutes: float = 10.0
     # Optional quiet hours in Asia/Shanghai (e.g. "00:30-07:30"); empty disables quiet hours.
-    quiet_hours: str = ""
+    quiet_hours: str = "00:30-07:30"
     # WeRead /api/mp/cover incremental mode returns the latest 1 article per account.
     max_articles_per_sync: int = 1
     max_feed_items: int = 50

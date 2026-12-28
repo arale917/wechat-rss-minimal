@@ -121,6 +121,12 @@ class AccountUpdatePayload(BaseModel):
     sync_interval_hours: float | None = None
 
 
+class RuntimeSettingsPayload(BaseModel):
+    sync_interval_hours: float
+    quiet_hours: str = ""
+    feed_title_prefix: str = ""
+
+
 class AccountBatchImportPayload(BaseModel):
     lines: str
     default_category: str = DEFAULT_CATEGORY
@@ -240,22 +246,68 @@ def _compute_due_accounts_and_wait(
     return (due_bizs, wait_seconds, next_global_run)
 
 
-async def _scheduler_loop(db: Database, settings: Settings, stop_event: asyncio.Event) -> None:
-    fixed_times = settings.parsed_sync_times()
-    quiet = settings.parsed_quiet_hours()
-    jitter_max_s = max(0.0, settings.sync_jitter_minutes * 60.0)
-    default_interval_s = max(60.0, settings.sync_interval_hours * 3600.0)
+def _effective_settings(base: Settings, db: Database) -> Settings:
+    """Merge persisted runtime settings overrides (from /admin/ui) over base .env Settings."""
+    overrides = db.get_runtime_settings()
+    if not overrides:
+        return base
+    updates: dict[str, Any] = {}
+    if "sync_interval_hours" in overrides:
+        updates["sync_interval_hours"] = float(overrides["sync_interval_hours"])
+        updates["sync_times"] = ""
+    if "quiet_hours" in overrides:
+        updates["quiet_hours"] = str(overrides["quiet_hours"])
+    if "feed_title_prefix" in overrides:
+        updates["feed_title_prefix"] = str(overrides["feed_title_prefix"])
+    return base.model_copy(update=updates) if updates else base
 
+
+async def _wait_for_events(
+    stop_event: asyncio.Event,
+    reload_event: asyncio.Event,
+    timeout: float,
+) -> str:
+    """Wait for stop_event, reload_event, or timeout. Returns 'stop' | 'reload' | 'timeout'."""
+    stop_task = asyncio.create_task(stop_event.wait())
+    reload_task = asyncio.create_task(reload_event.wait())
+    try:
+        done, pending = await asyncio.wait(
+            {stop_task, reload_task},
+            timeout=timeout,
+            return_when=asyncio.FIRST_COMPLETED,
+        )
+        for task in pending:
+            task.cancel()
+        if stop_task in done:
+            return "stop"
+        if reload_task in done:
+            reload_event.clear()
+            return "reload"
+        return "timeout"
+    finally:
+        for task in (stop_task, reload_task):
+            if not task.done():
+                task.cancel()
+
+
+async def _scheduler_loop(
+    db: Database,
+    base_settings: Settings,
+    stop_event: asyncio.Event,
+    reload_event: asyncio.Event,
+) -> None:
+    eff = _effective_settings(base_settings, db)
+    fixed_times = eff.parsed_sync_times()
     if fixed_times:
         labels = ", ".join(f"{h:02d}:{m:02d}" for h, m in fixed_times)
         schedule_desc = f"daily Asia/Shanghai times: {labels}"
     else:
-        schedule_desc = f"interval={settings.sync_interval_hours:.1f}h"
+        schedule_desc = f"interval={eff.sync_interval_hours:.1f}h"
     logger.info(
         "Background sync scheduler enabled (%s, jitter=0..%.0fm, quiet_hours=%s)",
         schedule_desc,
-        settings.sync_jitter_minutes,
-        settings.quiet_hours or "off",
+        eff.sync_jitter_minutes,
+        eff.quiet_hours or "off",
     )
 
     next_global_run: datetime | None = None
@@ -263,30 +315,35 @@ async def _scheduler_loop(db: Database, settings: Settings, stop_event: asyncio.
         _, next_global_run = _seconds_until_next_sync_time(fixed_times)
 
     while not stop_event.is_set():
+        eff = _effective_settings(base_settings, db)
+        jitter_max_s = max(0.0, eff.sync_jitter_minutes * 60.0)
+        default_interval_s = max(60.0, eff.sync_interval_hours * 3600.0)
+        quiet = eff.parsed_quiet_hours()
+        if not eff.parsed_sync_times():
+            next_global_run = None
+
         accounts = db.list_accounts(enabled_only=True)
         due_bizs, wait_seconds, next_global_run = _compute_due_accounts_and_wait(
-            accounts, settings, next_global_run=next_global_run
+            accounts, eff, next_global_run=next_global_run
         )
 
         if not due_bizs:
             jitter_s = random.uniform(0.0, jitter_max_s) if jitter_max_s > 0 else 0.0
             sleep_s = wait_seconds + jitter_s
             logger.info("No accounts due; next scheduler wake-up in %.0fs", sleep_s)
-            try:
-                await asyncio.wait_for(stop_event.wait(), timeout=sleep_s)
+            reason = await _wait_for_events(stop_event, reload_event, sleep_s)
+            if reason == "stop":
                 break
-            except TimeoutError:
-                continue
+            continue
 
         auth = db.get_auth()
         if auth["status"] == "unconfigured":
             logger.info("Skipping scheduled sync: auth not configured")
             idle_wait = max(300.0, min(default_interval_s, 1800.0))
-            try:
-                await asyncio.wait_for(stop_event.wait(), timeout=idle_wait)
+            reason = await _wait_for_events(stop_event, reload_event, idle_wait)
+            if reason == "stop":
                 break
-            except TimeoutError:
-                continue
+            continue
         if auth["status"] in ("expired", "rate_limited"):
             logger.warning(
                 "Skipping scheduled sync: auth_status=%s (%s)",
@@ -294,16 +351,15 @@ async def _scheduler_loop(db: Database, settings: Settings, stop_event: asyncio.
                 auth["last_error"],
             )
             idle_wait = max(300.0, min(default_interval_s, 1800.0))
-            try:
-                await asyncio.wait_for(stop_event.wait(), timeout=idle_wait)
+            reason = await _wait_for_events(stop_event, reload_event, idle_wait)
+            if reason == "stop":
                 break
-            except TimeoutError:
-                continue
+            continue
 
         try:
             with WeReadClient() as client:
                 summary = await asyncio.to_thread(
-                    sync_all, db, client, settings, only_bizs=set(due_bizs)
+                    sync_all, db, client, eff, only_bizs=set(due_bizs)
                 )
             logger.info(
                 "Scheduled sync finished for %d due account(s): status=%s",
@@ -313,26 +369,26 @@ async def _scheduler_loop(db: Database, settings: Settings, stop_event: asyncio.
         except Exception:
             logger.exception("Scheduled sync crashed")
 
+        eff = _effective_settings(base_settings, db)
+        jitter_max_s = max(0.0, eff.sync_jitter_minutes * 60.0)
+        quiet = eff.parsed_quiet_hours()
         refreshed_accounts = db.list_accounts(enabled_only=True)
         _, next_wait, next_global_run = _compute_due_accounts_and_wait(
-            refreshed_accounts, settings, next_global_run=next_global_run
+            refreshed_accounts, eff, next_global_run=next_global_run
         )
-        # Re-check quiet hours label isn't needed here; jitter breaks fixed timing.
         jitter_s = random.uniform(0.0, jitter_max_s) if jitter_max_s > 0 else 0.0
         sleep_s = next_wait + jitter_s
         if quiet is not None:
             logger.info(
                 "Next scheduled sync check in %.0fs (quiet_hours=%s)",
                 sleep_s,
-                settings.quiet_hours,
+                eff.quiet_hours,
             )
         else:
             logger.info("Next scheduled sync check in %.0fs", sleep_s)
-        try:
-            await asyncio.wait_for(stop_event.wait(), timeout=sleep_s)
+        reason = await _wait_for_events(stop_event, reload_event, sleep_s)
+        if reason == "stop":
             break
-        except TimeoutError:
-            pass
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:
@@ -343,12 +399,14 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     cfg = settings or Settings()
     db = Database(cfg.db_path)
 
+    reload_event = asyncio.Event()
+
     @asynccontextmanager
     async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
         stop_event = asyncio.Event()
         task: asyncio.Task[None] | None = None
         if cfg.enable_scheduler:
-            task = asyncio.create_task(_scheduler_loop(db, cfg, stop_event))
+            task = asyncio.create_task(_scheduler_loop(db, cfg, stop_event, reload_event))
         try:
             yield
         finally:
@@ -415,11 +473,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             except (TypeError, ValueError):
                 pass
 
+        eff = _effective_settings(cfg, db)
         xml_body = render_rss(
             account,
             articles,
-            base_url=cfg.normalized_feed_base_url,
-            title_prefix=cfg.feed_title_prefix,
+            base_url=eff.normalized_feed_base_url,
+            title_prefix=eff.feed_title_prefix,
         )
         headers = {
             "ETag": etag,
@@ -436,10 +495,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @app.get("/opml.xml")
     def get_opml() -> Response:
         accounts = db.list_accounts(enabled_only=True)
+        eff = _effective_settings(cfg, db)
         xml_body = render_opml(
             accounts,
-            base_url=cfg.normalized_feed_base_url,
-            title_prefix=cfg.feed_title_prefix,
+            base_url=eff.normalized_feed_base_url,
+            title_prefix=eff.feed_title_prefix,
         )
         return Response(content=xml_body, media_type="application/xml; charset=utf-8")
 
@@ -743,11 +803,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                     }
                 )
 
+        eff = _effective_settings(cfg, db)
         batch_opml = (
             render_opml(
                 valid_accounts,
-                base_url=cfg.normalized_feed_base_url,
-                title_prefix=cfg.feed_title_prefix,
+                base_url=eff.normalized_feed_base_url,
+                title_prefix=eff.feed_title_prefix,
             )
             if valid_accounts
             else ""
@@ -760,6 +821,54 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             "results": results,
             "batch_opml_xml": batch_opml,
             "opml_url": f"{cfg.normalized_feed_base_url}/opml.xml",
+        }
+
+    @app.get("/admin/settings", dependencies=[Depends(require_admin)])
+    def get_admin_settings() -> dict[str, Any]:
+        eff = _effective_settings(cfg, db)
+        return {
+            "sync_interval_hours": eff.sync_interval_hours,
+            "quiet_hours": eff.quiet_hours,
+            "feed_title_prefix": eff.feed_title_prefix,
+        }
+
+    @app.put("/admin/settings", dependencies=[Depends(require_admin)])
+    async def update_admin_settings(payload: RuntimeSettingsPayload) -> dict[str, Any]:
+        interval = float(payload.sync_interval_hours)
+        if not (0.5 <= interval <= 168.0):
+            raise HTTPException(
+                status_code=400,
+                detail="默认抓取间隔需在 0.5 到 168 小时之间",
+            )
+        quiet_str = payload.quiet_hours.strip()
+        if quiet_str:
+            try:
+                cfg.model_copy(update={"quiet_hours": quiet_str}).parsed_quiet_hours()
+            except ValueError as exc:
+                raise HTTPException(
+                    status_code=400,
+                    detail="静默时段格式无效，请使用 HH:MM-HH:MM（如 00:30-07:30）或留空",
+                ) from exc
+        prefix = payload.feed_title_prefix
+        if len(prefix) > 40 or any(ord(ch) < 32 for ch in prefix):
+            raise HTTPException(
+                status_code=400,
+                detail="RSS 标题前缀不能超过 40 个字符，且不能包含控制字符",
+            )
+
+        db.set_runtime_settings(
+            {
+                "sync_interval_hours": interval,
+                "quiet_hours": quiet_str,
+                "feed_title_prefix": prefix,
+            }
+        )
+        reload_event.set()
+        eff = _effective_settings(cfg, db)
+        return {
+            "sync_interval_hours": eff.sync_interval_hours,
+            "quiet_hours": eff.quiet_hours,
+            "feed_title_prefix": eff.feed_title_prefix,
         }
 
     @app.get("/admin/auth/status", dependencies=[Depends(require_admin)])
