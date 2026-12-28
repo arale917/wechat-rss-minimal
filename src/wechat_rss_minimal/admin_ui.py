@@ -7,39 +7,133 @@ ADMIN_UI_HTML = """<!doctype html>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>wechat-rss-minimal</title>
+  <script>
+    (function () {
+      try {
+        var saved = localStorage.getItem("wechat_rss_theme");
+        if (saved === "light" || saved === "dark") {
+          document.documentElement.dataset.theme = saved;
+        }
+      } catch (_) {}
+    })();
+  </script>
   <style>
     :root {
+      color-scheme: light;
       --bg: #f6f8fa;
       --card: #ffffff;
+      --input-bg: #ffffff;
+      --hover-bg: #f3f4f6;
+      --box-bg: #f8fafc;
       --text: #1f2328;
       --muted: #656d76;
       --border: #d8dee4;
+      --border-hover: #afb8c1;
       --border-soft: #eaeef2;
+      --dot-idle: #8c959f;
       --primary: #0969da;
       --primary-hover: #0550ae;
+      --primary-soft: #eff6ff;
+      --primary-ring: rgba(9, 105, 218, 0.14);
       --ok: #1a7f37;
       --ok-bg: #dafbe1;
       --ok-border: #82e596;
       --warn: #9a6700;
+      --warn-dot: #d4a72c;
       --warn-bg: #fff8c5;
       --warn-border: #e5c65b;
       --err: #cf222e;
       --err-bg: #ffebe9;
       --err-border: #ff9c9d;
+      --backdrop: rgba(31, 35, 40, 0.45);
       --shadow: 0 1px 2px rgba(31, 35, 40, 0.04);
       --shadow-lg: 0 16px 40px rgba(31, 35, 40, 0.16);
+      --toast-bg: #1f2328;
+      --toast-text: #ffffff;
+      --toast-border: #32383f;
     }
+    @media (prefers-color-scheme: dark) {
+      :root:not([data-theme="light"]) {
+        color-scheme: dark;
+        --bg: #0d1117;
+        --card: #161b22;
+        --input-bg: #0d1117;
+        --hover-bg: #21262d;
+        --box-bg: #1c2128;
+        --text: #e6edf3;
+        --muted: #8b949e;
+        --border: #30363d;
+        --border-hover: #484f58;
+        --border-soft: #21262d;
+        --dot-idle: #6e7681;
+        --primary: #2f81f7;
+        --primary-hover: #4493f8;
+        --primary-soft: rgba(47, 129, 247, 0.14);
+        --primary-ring: rgba(47, 129, 247, 0.28);
+        --ok: #3fb950;
+        --ok-bg: rgba(46, 160, 67, 0.15);
+        --ok-border: rgba(63, 185, 80, 0.45);
+        --warn: #d29922;
+        --warn-dot: #d29922;
+        --warn-bg: rgba(187, 128, 9, 0.16);
+        --warn-border: rgba(210, 153, 34, 0.45);
+        --err: #f85149;
+        --err-bg: rgba(248, 81, 73, 0.15);
+        --err-border: rgba(248, 81, 73, 0.45);
+        --backdrop: rgba(1, 4, 9, 0.65);
+        --shadow: 0 1px 2px rgba(1, 4, 9, 0.35);
+        --shadow-lg: 0 16px 40px rgba(1, 4, 9, 0.6);
+        --toast-bg: #21262d;
+        --toast-text: #e6edf3;
+        --toast-border: #3d444d;
+      }
+    }
+    html[data-theme="dark"] {
+      color-scheme: dark;
+      --bg: #0d1117;
+      --card: #161b22;
+      --input-bg: #0d1117;
+      --hover-bg: #21262d;
+      --box-bg: #1c2128;
+      --text: #e6edf3;
+      --muted: #8b949e;
+      --border: #30363d;
+      --border-hover: #484f58;
+      --border-soft: #21262d;
+      --dot-idle: #6e7681;
+      --primary: #2f81f7;
+      --primary-hover: #4493f8;
+      --primary-soft: rgba(47, 129, 247, 0.14);
+      --primary-ring: rgba(47, 129, 247, 0.28);
+      --ok: #3fb950;
+      --ok-bg: rgba(46, 160, 67, 0.15);
+      --ok-border: rgba(63, 185, 80, 0.45);
+      --warn: #d29922;
+      --warn-dot: #d29922;
+      --warn-bg: rgba(187, 128, 9, 0.16);
+      --warn-border: rgba(210, 153, 34, 0.45);
+      --err: #f85149;
+      --err-bg: rgba(248, 81, 73, 0.15);
+      --err-border: rgba(248, 81, 73, 0.45);
+      --backdrop: rgba(1, 4, 9, 0.65);
+      --shadow: 0 1px 2px rgba(1, 4, 9, 0.35);
+      --shadow-lg: 0 16px 40px rgba(1, 4, 9, 0.6);
+      --toast-bg: #21262d;
+      --toast-text: #e6edf3;
+      --toast-border: #3d444d;
+    }
+
     * { box-sizing: border-box; }
     body {
       margin: 0;
-      padding: 20px 16px 56px;
+      padding: 20px 16px 64px;
       font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "PingFang SC", "Microsoft YaHei", sans-serif;
       background: var(--bg);
       color: var(--text);
       line-height: 1.5;
       -webkit-font-smoothing: antialiased;
     }
-    .wrap { max-width: 780px; margin: 0 auto; }
+    .wrap { max-width: 820px; margin: 0 auto; }
 
     /* Top Header */
     .topbar {
@@ -48,7 +142,7 @@ ADMIN_UI_HTML = """<!doctype html>
       align-items: center;
       gap: 12px;
       flex-wrap: wrap;
-      margin-bottom: 18px;
+      margin-bottom: 16px;
     }
     .brand {
       display: flex;
@@ -88,25 +182,37 @@ ADMIN_UI_HTML = """<!doctype html>
       cursor: pointer;
       transition: background 0.15s, border-color 0.15s;
     }
-    .pill:hover { background: #f3f4f6; border-color: #afb8c1; }
+    .pill:hover { background: var(--hover-bg); border-color: var(--border-hover); }
     .dot {
       width: 7px;
       height: 7px;
       border-radius: 50%;
-      background: #8c959f;
+      background: var(--dot-idle);
       flex-shrink: 0;
     }
     .dot.ok { background: var(--ok); }
-    .dot.warn { background: #d4a72c; }
+    .dot.warn { background: var(--warn-dot); }
     .dot.err { background: var(--err); }
+
+    .icon-btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      width: 30px;
+      height: 30px;
+      padding: 0;
+      border-radius: 8px;
+      font-size: 14px;
+      line-height: 1;
+    }
 
     /* Cards & Banners */
     .card {
       background: var(--card);
       border: 1px solid var(--border);
       border-radius: 12px;
-      padding: 18px 20px;
-      margin-bottom: 16px;
+      padding: 16px 20px;
+      margin-bottom: 14px;
       box-shadow: var(--shadow);
     }
     .card-head {
@@ -115,7 +221,7 @@ ADMIN_UI_HTML = """<!doctype html>
       align-items: center;
       gap: 10px;
       flex-wrap: wrap;
-      margin-bottom: 12px;
+      margin-bottom: 10px;
     }
     .card-head h2 {
       font-size: 15px;
@@ -148,57 +254,73 @@ ADMIN_UI_HTML = """<!doctype html>
 
     /* Form elements */
     label { display: block; font-size: 13px; font-weight: 600; margin-bottom: 6px; }
-    input[type="text"], input[type="password"], textarea {
+    input[type="text"], input[type="password"], input[type="number"], textarea {
       width: 100%;
-      padding: 9px 11px;
+      padding: 8px 11px;
       border: 1px solid var(--border);
       border-radius: 8px;
       font-size: 14px;
-      background: #fff;
+      background: var(--input-bg);
       color: var(--text);
       font-family: inherit;
       outline: none;
       transition: border-color 0.15s, box-shadow 0.15s;
     }
-    input[type="text"]:focus, input[type="password"]:focus, textarea:focus {
+    input[type="text"]:focus,
+    input[type="password"]:focus,
+    input[type="number"]:focus,
+    textarea:focus {
       border-color: var(--primary);
-      box-shadow: 0 0 0 3px rgba(9, 105, 218, 0.12);
+      box-shadow: 0 0 0 3px var(--primary-ring);
     }
     textarea {
-      min-height: 96px;
+      min-height: 56px;
       resize: vertical;
       font-size: 13px;
-      line-height: 1.55;
+      line-height: 1.5;
+    }
+    #linksInput {
+      min-height: 56px;
+      max-height: 220px;
+      overflow-y: auto;
+      resize: none;
     }
 
     button {
       padding: 7px 13px;
       border: 1px solid var(--border);
       border-radius: 8px;
-      background: #fff;
+      background: var(--card);
       color: var(--text);
       font-size: 13px;
       font-weight: 600;
       cursor: pointer;
       white-space: nowrap;
-      transition: background 0.15s, border-color 0.15s;
+      transition: background 0.15s, border-color 0.15s, color 0.15s;
     }
-    button:hover { background: #f3f4f6; }
+    button:hover { background: var(--hover-bg); border-color: var(--border-hover); }
     button.primary {
       background: var(--primary);
       border-color: var(--primary);
-      color: #fff;
+      color: #ffffff;
     }
-    button.primary:hover { background: var(--primary-hover); }
+    button.primary:hover { background: var(--primary-hover); border-color: var(--primary-hover); }
+    button.danger {
+      color: var(--err);
+      border-color: var(--err-border);
+      background: var(--err-bg);
+    }
+    button.danger:hover { border-color: var(--err); }
     button.ghost {
       border-color: transparent;
       background: transparent;
       color: var(--muted);
-      padding: 4px 8px;
+      padding: 4px 7px;
       font-weight: 500;
     }
-    button.ghost:hover { background: #f3f4f6; color: var(--text); }
-    button.sm { padding: 4px 10px; font-size: 12px; border-radius: 6px; }
+    button.ghost:hover { background: var(--hover-bg); color: var(--text); border-color: transparent; }
+    button.ghost.danger-text:hover { color: var(--err); background: var(--err-bg); }
+    button.sm { padding: 4px 9px; font-size: 12px; border-radius: 6px; }
     button:disabled { opacity: 0.55; cursor: not-allowed; }
 
     .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
@@ -220,11 +342,11 @@ ADMIN_UI_HTML = """<!doctype html>
 
     /* Feedback Boxes */
     .box {
-      margin-top: 14px;
-      padding: 12px 14px;
+      margin-top: 12px;
+      padding: 11px 14px;
       border-radius: 10px;
       border: 1px solid var(--border);
-      background: #f8fafc;
+      background: var(--box-bg);
       font-size: 13px;
     }
     .box.ok { background: var(--ok-bg); border-color: var(--ok-border); }
@@ -236,7 +358,7 @@ ADMIN_UI_HTML = """<!doctype html>
       gap: 8px;
       align-items: center;
       margin-top: 10px;
-      background: #fff;
+      background: var(--input-bg);
       border: 1px solid var(--border);
       border-radius: 8px;
       padding: 7px 10px;
@@ -246,12 +368,13 @@ ADMIN_UI_HTML = """<!doctype html>
 
     .badge {
       display: inline-block;
-      padding: 1px 8px;
+      padding: 1px 7px;
       border-radius: 999px;
       font-size: 11px;
       font-weight: 600;
       border: 1px solid var(--border);
-      background: #fff;
+      background: var(--card);
+      color: var(--text);
       vertical-align: middle;
     }
     .badge.ok { background: var(--ok-bg); border-color: var(--ok-border); color: var(--ok); }
@@ -260,31 +383,57 @@ ADMIN_UI_HTML = """<!doctype html>
 
     /* Tables */
     .table-wrap { width: 100%; overflow-x: auto; }
-    table { width: 100%; border-collapse: collapse; font-size: 13px; margin-top: 6px; }
+    table { width: 100%; border-collapse: collapse; font-size: 13px; margin-top: 4px; }
     th, td {
       text-align: left;
-      padding: 10px 8px;
+      padding: 9px 8px;
       border-bottom: 1px solid var(--border-soft);
       vertical-align: middle;
     }
     th { color: var(--muted); font-weight: 600; font-size: 12px; }
     tr:last-child td { border-bottom: none; }
-    .acc-name-row { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
-    .col-freq { width: 102px; text-align: center; }
-    .col-count { width: 84px; text-align: center; }
-    .col-act { width: 110px; text-align: right; }
+    .acc-name-row { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; min-height: 24px; }
+    .acc-meta {
+      margin-top: 2px;
+      color: var(--muted);
+      font-size: 12px;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      max-width: 340px;
+    }
+    .inline-rename-wrap {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      flex-wrap: wrap;
+    }
+    .inline-rename-input {
+      width: 170px !important;
+      padding: 3px 8px !important;
+      font-size: 13px !important;
+    }
+    .col-freq { width: 112px; text-align: center; }
+    .col-count { width: 72px; text-align: center; }
+    .col-act { width: 204px; text-align: right; white-space: nowrap; }
+    .row-actions {
+      display: inline-flex;
+      align-items: center;
+      justify-content: flex-end;
+      gap: 4px;
+    }
     .freq-select {
       font-size: 12px;
       padding: 4px 6px;
       border: 1px solid var(--border);
       border-radius: 6px;
-      background: #fff;
+      background: var(--input-bg);
       color: var(--text);
       cursor: pointer;
     }
     .freq-select.custom {
       border-color: var(--primary);
-      background: var(--primary-soft, #eff6ff);
+      background: var(--primary-soft);
       color: var(--primary);
       font-weight: 500;
     }
@@ -296,16 +445,29 @@ ADMIN_UI_HTML = """<!doctype html>
       flex-wrap: wrap;
     }
     .toolbar input[type="text"] {
-      width: 190px;
+      width: 185px;
       padding: 6px 10px;
       font-size: 13px;
     }
 
-    /* Settings Modal */
+    /* Scheduler Status Strip */
+    .status-strip {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      padding: 4px 8px 0;
+      font-size: 12px;
+      color: var(--muted);
+      text-align: center;
+      flex-wrap: wrap;
+    }
+
+    /* Modals */
     .modal-backdrop {
       position: fixed;
       inset: 0;
-      background: rgba(31, 35, 40, 0.45);
+      background: var(--backdrop);
       display: flex;
       align-items: center;
       justify-content: center;
@@ -314,7 +476,7 @@ ADMIN_UI_HTML = """<!doctype html>
     }
     .modal {
       width: 100%;
-      max-width: 540px;
+      max-width: 480px;
       max-height: 90vh;
       overflow-y: auto;
       background: var(--card);
@@ -330,13 +492,52 @@ ADMIN_UI_HTML = """<!doctype html>
       margin-bottom: 14px;
     }
     .modal-head h2 { margin: 0; font-size: 16px; }
-    .modal-section {
-      padding-top: 14px;
-      margin-top: 14px;
-      border-top: 1px solid var(--border-soft);
+    .form-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 12px;
+      margin-bottom: 12px;
     }
-    .modal-section:first-of-type { padding-top: 0; margin-top: 0; border-top: none; }
-    .modal-section h3 { font-size: 14px; margin: 0 0 8px; }
+    @media (max-width: 520px) {
+      .form-grid { grid-template-columns: 1fr; }
+      .col-act { width: auto; }
+      .acc-meta { max-width: 220px; }
+    }
+    .field-help {
+      color: var(--muted);
+      font-size: 12px;
+      margin-top: 4px;
+      line-height: 1.4;
+    }
+
+    /* Toast */
+    .toast-container {
+      position: fixed;
+      right: 18px;
+      bottom: 18px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      z-index: 1200;
+      pointer-events: none;
+    }
+    .toast {
+      pointer-events: auto;
+      padding: 9px 14px;
+      border-radius: 9px;
+      font-size: 13px;
+      font-weight: 500;
+      background: var(--toast-bg);
+      color: var(--toast-text);
+      border: 1px solid var(--toast-border);
+      box-shadow: var(--shadow-lg);
+      opacity: 0;
+      transform: translateY(8px);
+      transition: opacity 0.18s ease, transform 0.18s ease;
+    }
+    .toast.show { opacity: 1; transform: translateY(0); }
+    .toast.ok { border-color: var(--ok-border); }
+    .toast.err { border-color: var(--err-border); color: var(--err); background: var(--card); }
   </style>
 </head>
 <body>
@@ -348,22 +549,23 @@ ADMIN_UI_HTML = """<!doctype html>
       <span>微信公众号 → 全文 RSS</span>
     </div>
     <div class="topbar-right">
-      <button id="tokenPill" class="pill" type="button" title="配置 ADMIN_TOKEN">
+      <button id="tokenPill" class="pill" type="button" title="点击管理连接凭据（ADMIN_TOKEN）">
         <span id="tokenDot" class="dot"></span>
         <span id="tokenPillText">未连接</span>
       </button>
-      <button id="cookiePill" class="pill" type="button" title="管理微信读书 Cookie">
+      <button id="cookiePill" class="pill" type="button" title="点击更新或续期微信读书 Cookie">
         <span id="cookieDot" class="dot"></span>
         <span id="cookiePillText">Cookie 未知</span>
       </button>
-      <button id="openSettingsBtn" class="sm" type="button">设置</button>
+      <button id="openSettingsBtn" class="sm" type="button" title="抓取频率、静默时段与 RSS 标题前缀">设置</button>
+      <button id="themeToggleBtn" class="icon-btn" type="button" aria-label="切换深浅主题" title="切换深浅主题">🌙</button>
     </div>
   </header>
 
   <!-- Inline Connect Banner (auto-hides once connected) -->
   <div id="connectBanner" class="banner">
     <div class="banner-inline">
-      <input id="quickTokenInput" type="password" placeholder="输入 .env 中的 ADMIN_TOKEN 连接服务（保存在当前浏览器）" />
+      <input id="quickTokenInput" type="password" autocomplete="off" placeholder="输入 .env 中的 ADMIN_TOKEN 连接服务（保存在当前浏览器）" />
       <button id="quickConnectBtn" class="primary" type="button">连接</button>
     </div>
     <div id="quickTokenMsg" class="muted hidden" style="width:100%;"></div>
@@ -372,7 +574,7 @@ ADMIN_UI_HTML = """<!doctype html>
   <!-- Cookie Warning Banner (only shown when connected and Cookie needs attention) -->
   <div id="cookieBanner" class="banner warn hidden">
     <span id="cookieBannerText">尚未配置微信读书 Cookie，可先生成 RSS，配置后即可自动抓文。</span>
-    <button id="cookieBannerBtn" class="sm" type="button">配置 Cookie</button>
+    <button id="cookieBannerBtn" class="sm" type="button">去配置 Cookie</button>
   </div>
 
   <!-- Primary Hero: Unified Single & Batch RSS Generator -->
@@ -384,7 +586,8 @@ ADMIN_UI_HTML = """<!doctype html>
     <textarea
       id="linksInput"
       class="mono"
-      placeholder="粘贴 1 个或多个微信文章链接 / __biz（支持换行或空格分隔）&#10;例如：https://mp.weixin.qq.com/s?__biz=MzA4NDEzNTMyMA==&amp;mid=..."
+      rows="2"
+      placeholder="粘贴 1 个或多个微信文章链接 / __biz（支持换行或空格分隔）"
     ></textarea>
     <div class="actions">
       <div class="row">
@@ -415,7 +618,7 @@ ADMIN_UI_HTML = """<!doctype html>
             <th>公众号</th>
             <th class="col-freq">抓取频率</th>
             <th class="col-count">已抓文章</th>
-            <th class="col-act">RSS 链接</th>
+            <th class="col-act">操作</th>
           </tr>
         </thead>
         <tbody id="accTableBody">
@@ -424,75 +627,96 @@ ADMIN_UI_HTML = """<!doctype html>
       </table>
     </div>
   </section>
+
+  <!-- Minimal Scheduler Status Strip -->
+  <div id="schedulerStatusStrip" class="status-strip hidden"></div>
 </div>
 
-<!-- Settings Modal (ADMIN_TOKEN & WeRead Cookie) -->
-<div id="settingsModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="settingsTitle">
+<!-- Token Modal -->
+<div id="tokenModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="tokenModalTitle">
   <div class="modal">
     <div class="modal-head">
-      <h2 id="settingsTitle">服务设置</h2>
-      <button id="closeSettingsBtn" class="ghost" type="button" aria-label="关闭">✕</button>
+      <h2 id="tokenModalTitle">管理凭据（ADMIN_TOKEN）</h2>
+      <button class="ghost" type="button" data-close-modal aria-label="关闭">✕</button>
     </div>
-
-    <div class="modal-section">
-      <h3>管理凭据（ADMIN_TOKEN）</h3>
-      <div class="row">
-        <input id="modalTokenInput" type="password" style="flex:1; min-width:180px;" placeholder="输入 .env 中配置的 ADMIN_TOKEN" />
-        <button id="modalConnectBtn" class="primary" type="button">连接</button>
-        <button id="disconnectBtn" class="sm" type="button">断开</button>
-      </div>
-      <div id="modalTokenMsg" class="muted" style="margin-top:6px;">保存在当前浏览器的 localStorage 中，下次打开自动连接。</div>
+    <div class="row">
+      <input id="modalTokenInput" type="password" autocomplete="off" style="flex:1; min-width:180px;" placeholder="输入 .env 中配置的 ADMIN_TOKEN" />
+      <button id="modalConnectBtn" class="primary" type="button">连接</button>
+      <button id="disconnectBtn" class="sm" type="button">断开</button>
     </div>
-
-    <div class="modal-section">
-      <div class="row" style="justify-content:space-between; margin-bottom:8px;">
-        <h3 style="margin:0;">微信读书 Cookie（weread.qq.com）</h3>
-        <div class="row">
-          <span id="authBadge" class="badge">未连接</span>
-          <button id="authRefreshBtn" class="sm" type="button">触发续期</button>
-        </div>
-      </div>
-      <div id="authMeta" class="muted" style="margin-bottom:10px;">连接后显示当前 Cookie 状态（不会展示 Cookie 原文）。</div>
-      <label for="cookieInput">粘贴完整 Cookie 请求头</label>
-      <textarea id="cookieInput" class="mono" style="min-height:74px;" placeholder="wr_vid=...; wr_skey=...; wr_rt=..."></textarea>
-      <div class="row" style="margin-top:10px;">
-        <button id="saveCookieBtn" class="primary" type="button">保存 Cookie</button>
-      </div>
-      <div id="cookieMsg" class="hidden"></div>
-    </div>
-
-    <div class="modal-section">
-      <h3>抓取与输出设置</h3>
-      <div style="margin-bottom:12px;">
-        <label for="settingIntervalInput">默认抓取间隔（小时）</label>
-        <input id="settingIntervalInput" type="number" min="0.5" max="168" step="0.5" placeholder="6" />
-        <div class="muted" style="margin-top:4px;">所有设为“默认”的公众号每隔 N 小时抓取一次（0.5–168），单号自定义频率不受影响。</div>
-      </div>
-      <div style="margin-bottom:12px;">
-        <label for="settingQuietInput">静默时段</label>
-        <input id="settingQuietInput" type="text" class="mono" placeholder="00:30-07:30" />
-        <div class="muted" style="margin-top:4px;">该时间段内暂停自动抓取（北京时间，默认 00:30-07:30 模拟真人作息；留空则全天抓取）。</div>
-      </div>
-      <div style="margin-bottom:12px;">
-        <label for="settingPrefixInput">RSS 标题前缀</label>
-        <input id="settingPrefixInput" type="text" placeholder="公众号-" />
-        <div class="muted" style="margin-top:4px;">显示在 RSS 阅读器中的频道名前缀，留空则直接显示公众号原名。</div>
-      </div>
-      <div class="row">
-        <button id="saveSettingsBtn" class="primary" type="button">保存设置</button>
-      </div>
-      <div id="settingsMsg" class="hidden"></div>
-    </div>
+    <div id="modalTokenMsg" class="field-help" style="margin-top:8px;">保存在当前浏览器的 localStorage 中，下次打开自动连接。</div>
   </div>
 </div>
 
+<!-- Cookie Modal -->
+<div id="cookieModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="cookieModalTitle">
+  <div class="modal">
+    <div class="modal-head">
+      <h2 id="cookieModalTitle">微信读书 Cookie</h2>
+      <button class="ghost" type="button" data-close-modal aria-label="关闭">✕</button>
+    </div>
+    <div class="row" style="justify-content:space-between; margin-bottom:8px;">
+      <span id="authBadge" class="badge">未连接</span>
+      <button id="authRefreshBtn" class="sm" type="button">触发续期</button>
+    </div>
+    <div id="authMeta" class="muted" style="margin-bottom:12px;">连接后显示当前 Cookie 状态（不会展示 Cookie 原文）。</div>
+    <label for="cookieInput">粘贴完整 Cookie 请求头（weread.qq.com）</label>
+    <textarea id="cookieInput" class="mono" style="min-height:78px;" placeholder="wr_vid=...; wr_skey=...; wr_rt=..."></textarea>
+    <div class="row" style="margin-top:10px;">
+      <button id="saveCookieBtn" class="primary" type="button">保存 Cookie</button>
+    </div>
+    <div id="cookieMsg" class="hidden"></div>
+  </div>
+</div>
+
+<!-- Settings Modal (Runtime Settings Only) -->
+<div id="settingsModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="settingsTitle">
+  <div class="modal">
+    <div class="modal-head">
+      <h2 id="settingsTitle">抓取与输出设置</h2>
+      <button class="ghost" type="button" data-close-modal aria-label="关闭">✕</button>
+    </div>
+    <div class="form-grid">
+      <div>
+        <label for="settingIntervalInput">默认抓取间隔（小时）</label>
+        <input id="settingIntervalInput" type="number" min="0.5" max="168" step="0.5" placeholder="6" />
+        <div class="field-help">设为“默认”的公众号每隔 N 小时抓一次（0.5–168）。</div>
+      </div>
+      <div>
+        <label for="settingQuietInput">静默时段</label>
+        <input id="settingQuietInput" type="text" class="mono" placeholder="00:30-07:30" />
+        <div class="field-help">北京时间暂停抓取时段；留空则全天抓取。</div>
+      </div>
+    </div>
+    <div style="margin-bottom:14px;">
+      <label for="settingPrefixInput">RSS 标题前缀</label>
+      <input id="settingPrefixInput" type="text" placeholder="公众号-" />
+      <div class="field-help">显示在阅读器中的频道名前缀，留空则直接显示公众号原名。</div>
+    </div>
+    <div class="row">
+      <button id="saveSettingsBtn" class="primary" type="button">保存设置</button>
+    </div>
+    <div id="settingsMsg" class="hidden"></div>
+  </div>
+</div>
+
+<!-- Toast Container -->
+<div id="toastContainer" class="toast-container" aria-live="polite"></div>
+
 <script>
 const STORAGE_KEY = "wechat_rss_admin_token";
+const THEME_KEY = "wechat_rss_theme";
 const ANONYMOUS_ADMIN = __ANONYMOUS_ADMIN__;
+
 let isConnected = false;
 let authStatus = "unknown";
+let authUpdatedAt = null;
 let allAccounts = [];
 let lastBatchOpml = "";
+let defaultSyncIntervalHours = 6;
+let schedulerMeta = null;
+let editingSlug = null;
+let confirmDeleteSlug = null;
 
 const $ = (id) => document.getElementById(id);
 
@@ -512,6 +736,81 @@ function escapeHtml(str) {
 function formatTs(ts) {
   if (!ts) return "-";
   try { return new Date(ts * 1000).toLocaleString(); } catch (_) { return String(ts); }
+}
+
+function formatRelativeAgo(ts) {
+  if (!ts) return "";
+  const diff = Math.max(0, Math.floor(Date.now() / 1000 - ts));
+  if (diff < 60) return "刚刚";
+  if (diff < 3600) return `${Math.floor(diff / 60)} 分钟前`;
+  if (diff < 86400) return `${Math.floor(diff / 3600)} 小时前`;
+  return `${Math.floor(diff / 86400)} 天前`;
+}
+
+function formatRelativeSync(ts) {
+  if (!ts) return "尚未同步";
+  const ago = formatRelativeAgo(ts);
+  return ago === "刚刚" ? "刚刚同步" : `${ago}同步`;
+}
+
+function formatIntervalNum(val) {
+  const n = Number(val);
+  return Number.isFinite(n) ? String(n) : "6";
+}
+
+function truncateBiz(biz) {
+  const s = String(biz || "");
+  return s.length > 14 ? s.slice(0, 12) + "…" : s;
+}
+
+function showToast(message, variant = "info") {
+  const container = $("toastContainer");
+  const el = document.createElement("div");
+  el.className = "toast" + (variant === "ok" ? " ok" : (variant === "err" ? " err" : ""));
+  el.textContent = message;
+  container.appendChild(el);
+  requestAnimationFrame(() => el.classList.add("show"));
+  setTimeout(() => {
+    el.classList.remove("show");
+    setTimeout(() => el.remove(), 220);
+  }, variant === "err" ? 3200 : 2200);
+}
+
+// Theme toggle (follows system by default; explicit choice persisted in localStorage)
+function getEffectiveTheme() {
+  const explicit = document.documentElement.dataset.theme;
+  if (explicit === "dark" || explicit === "light") return explicit;
+  return window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
+}
+
+function updateThemeButton() {
+  const btn = $("themeToggleBtn");
+  const eff = getEffectiveTheme();
+  const explicit = document.documentElement.dataset.theme;
+  btn.textContent = eff === "dark" ? "☀" : "🌙";
+  const modeNote = explicit ? (explicit === "dark" ? "当前深色" : "当前浅色") : "跟随系统";
+  btn.title = `${modeNote}，点击切换到${eff === "dark" ? "浅色" : "深色"}模式`;
+}
+
+$("themeToggleBtn").addEventListener("click", () => {
+  const next = getEffectiveTheme() === "dark" ? "light" : "dark";
+  document.documentElement.dataset.theme = next;
+  try { localStorage.setItem(THEME_KEY, next); } catch (_) {}
+  updateThemeButton();
+});
+
+if (window.matchMedia) {
+  window.matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => {
+    if (!document.documentElement.dataset.theme) updateThemeButton();
+  });
+}
+updateThemeButton();
+
+// Auto-expand hero textarea (default 2 lines)
+function autoResizeLinksInput() {
+  const el = $("linksInput");
+  el.style.height = "auto";
+  el.style.height = Math.min(Math.max(el.scrollHeight, 56), 220) + "px";
 }
 
 async function apiFetch(path, options = {}) {
@@ -561,6 +860,7 @@ async function copyText(text, btn) {
     btn.textContent = copied ? "已复制" : "复制失败";
     setTimeout(() => { btn.textContent = old; }, 1200);
   }
+  showToast(copied ? "已复制 RSS 链接" : "复制失败，请手动选中复制", copied ? "ok" : "err");
 }
 
 function downloadXml(xml, filename) {
@@ -576,33 +876,76 @@ function downloadXml(xml, filename) {
   URL.revokeObjectURL(url);
 }
 
-function openSettings(focusTarget) {
-  $("settingsModal").classList.remove("hidden");
-  $("modalTokenInput").value = getToken();
-  if (focusTarget === "cookie") {
-    $("cookieInput").focus();
-  } else {
+// Modals
+function closeAllModals() {
+  ["tokenModal", "cookieModal", "settingsModal"].forEach((id) => {
+    $(id).classList.add("hidden");
+  });
+}
+
+function openModal(which) {
+  closeAllModals();
+  if (which === "token") {
+    $("modalTokenInput").value = getToken();
+    $("tokenModal").classList.remove("hidden");
     $("modalTokenInput").focus();
+  } else if (which === "cookie") {
+    $("cookieModal").classList.remove("hidden");
+    $("cookieInput").focus();
+  } else if (which === "settings") {
+    $("settingsModal").classList.remove("hidden");
+    $("settingIntervalInput").focus();
   }
 }
 
-function closeSettings() {
-  $("settingsModal").classList.add("hidden");
+function renderSchedulerStatus() {
+  const strip = $("schedulerStatusStrip");
+  if (!isConnected || !schedulerMeta) {
+    strip.classList.add("hidden");
+    return;
+  }
+  const intervalLabel = formatIntervalNum(schedulerMeta.sync_interval_hours);
+  const quiet = schedulerMeta.quiet_hours || "";
+  const parts = [];
+  if (!schedulerMeta.scheduler_enabled) {
+    parts.push("后台自动调度已关闭（仅支持手动触发）");
+  } else if (schedulerMeta.in_quiet_hours) {
+    parts.push(`当前静默中（${quiet}），时段结束后自动恢复`);
+    parts.push(`默认每 ${intervalLabel}h`);
+  } else {
+    parts.push("调度运行中");
+    parts.push(`默认每 ${intervalLabel}h`);
+    parts.push(quiet ? `静默 ${quiet}` : "全天抓取（无静默时段）");
+  }
+  if (schedulerMeta.last_sync_at) {
+    parts.push(`最近同步 ${formatRelativeAgo(schedulerMeta.last_sync_at)}`);
+  }
+  const dotCls = !schedulerMeta.scheduler_enabled
+    ? "dot"
+    : (schedulerMeta.in_quiet_hours ? "dot warn" : "dot ok");
+  strip.innerHTML = `<span class="${dotCls}"></span><span>${escapeHtml(parts.join(" · "))}</span>`;
+  strip.classList.remove("hidden");
 }
 
 function updateHeaderState() {
+  const tokenPill = $("tokenPill");
   const tokenDot = $("tokenDot");
   const tokenText = $("tokenPillText");
   if (isConnected) {
     tokenDot.className = "dot ok";
     tokenText.textContent = ANONYMOUS_ADMIN ? "已连接（免密）" : "已连接";
+    tokenPill.title = ANONYMOUS_ADMIN
+      ? "当前为局域网免密模式，点击查看或管理凭据"
+      : "已连接服务，点击管理 ADMIN_TOKEN 或断开";
     $("connectBanner").classList.add("hidden");
   } else {
     tokenDot.className = "dot warn";
     tokenText.textContent = "未连接";
+    tokenPill.title = "点击输入 ADMIN_TOKEN 连接服务";
     $("connectBanner").classList.remove("hidden");
   }
 
+  const cookiePill = $("cookiePill");
   const cookieDot = $("cookieDot");
   const cookieText = $("cookiePillText");
   const banner = $("cookieBanner");
@@ -611,33 +954,46 @@ function updateHeaderState() {
   if (!isConnected) {
     cookieDot.className = "dot";
     cookieText.textContent = "Cookie 未知";
+    cookiePill.title = "连接服务后查看并管理微信读书 Cookie";
     banner.classList.add("hidden");
+    renderSchedulerStatus();
     return;
   }
 
+  const updatedNote = authUpdatedAt ? `（更新于 ${formatTs(authUpdatedAt)}）` : "";
   if (authStatus === "ok") {
     cookieDot.className = "dot ok";
     cookieText.textContent = "Cookie 正常";
+    cookiePill.title = `点击更新或续期微信读书 Cookie${updatedNote}`;
     banner.classList.add("hidden");
   } else if (authStatus === "unconfigured") {
     cookieDot.className = "dot warn";
     cookieText.textContent = "未配置 Cookie";
+    cookiePill.title = "尚未配置微信读书 Cookie，点击立即配置";
     banner.className = "banner warn";
-    bannerText.textContent = "尚未配置微信读书 Cookie（可先生成 RSS，配置后即可定时抓取文章）。";
+    bannerText.textContent = "微信读书 Cookie 尚未配置，文章将暂停抓取（仍可先生成 RSS 链接）。";
   } else {
     cookieDot.className = "dot err";
     cookieText.textContent = authStatus === "rate_limited" ? "Cookie 限流" : "Cookie 已过期";
+    cookiePill.title = `Cookie 需要处理，点击更新${updatedNote}`;
     banner.className = "banner err";
-    bannerText.textContent = "微信读书 Cookie 已过期或触发限流，请更新 Cookie 以恢复抓取。";
+    bannerText.textContent = authStatus === "rate_limited"
+      ? "微信读书触发限流，已暂停抓取，请稍后再试或检查 Cookie。"
+      : "微信读书 Cookie 已过期，文章已暂停抓取，请更新 Cookie 恢复。";
   }
+  renderSchedulerStatus();
 }
 
 async function loadRuntimeSettings() {
   try {
     const d = await apiFetch("/admin/settings", { method: "GET" });
-    $("settingIntervalInput").value = d.sync_interval_hours ?? 6;
+    schedulerMeta = d;
+    defaultSyncIntervalHours = d.sync_interval_hours ?? 6;
+    $("settingIntervalInput").value = defaultSyncIntervalHours;
     $("settingQuietInput").value = d.quiet_hours ?? "";
     $("settingPrefixInput").value = d.feed_title_prefix ?? "";
+    renderSchedulerStatus();
+    renderAccountsTable();
   } catch (_) {}
 }
 
@@ -645,6 +1001,7 @@ async function loadAuthStatus() {
   try {
     const d = await apiFetch("/admin/auth/status", { method: "GET" });
     authStatus = d.status || "unknown";
+    authUpdatedAt = d.updated_at || null;
     const badge = $("authBadge");
     badge.textContent = d.status;
     badge.className = "badge " + (d.status === "ok" ? "ok" : (d.status === "unconfigured" ? "warn" : "err"));
@@ -658,6 +1015,7 @@ async function loadAuthStatus() {
     $("authMeta").textContent = d.last_error ? `${flags} · 最近错误: ${d.last_error}` : flags;
   } catch (err) {
     authStatus = "unknown";
+    authUpdatedAt = null;
     $("authBadge").textContent = "未授权";
     $("authBadge").className = "badge err";
     $("authMeta").textContent = `无法读取登录态：${err.message}`;
@@ -666,8 +1024,9 @@ async function loadAuthStatus() {
 }
 
 function renderFreqSelect(account) {
+  const defaultLabel = `默认 (${formatIntervalNum(defaultSyncIntervalHours)}h)`;
   const presets = [
-    ["", "默认"],
+    ["", defaultLabel],
     ["1", "每 1h"],
     ["2", "每 2h"],
     ["3", "每 3h"],
@@ -703,22 +1062,96 @@ function renderAccountsTable() {
     tbody.innerHTML = `<tr><td colspan="4" class="muted">${allAccounts.length ? "没有匹配的公众号" : "还没有订阅任何公众号，请在上方粘贴链接生成"}</td></tr>`;
     return;
   }
-  tbody.innerHTML = filtered.map((a) => `
-    <tr>
-      <td>
+  tbody.innerHTML = filtered.map((a) => {
+    const isEditing = editingSlug === a.slug;
+    const isConfirmingDel = confirmDeleteSlug === a.slug;
+    const errBadge = a.last_error
+      ? `<span class="badge err" title="${escapeHtml(a.last_error)}">同步异常</span>`
+      : "";
+    const nameHtml = isEditing
+      ? `
+        <div class="inline-rename-wrap">
+          <input type="text" class="inline-rename-input" data-rename-input="${escapeHtml(a.slug)}" value="${escapeHtml(a.name)}" maxlength="80" />
+          <button type="button" class="primary sm" data-rename-save="${escapeHtml(a.slug)}">保存</button>
+          <button type="button" class="ghost sm" data-rename-cancel>取消</button>
+        </div>
+      `
+      : `
         <div class="acc-name-row">
           <strong>${escapeHtml(a.name)}</strong>
-          <button type="button" class="ghost sm" data-rename-slug="${escapeHtml(a.slug)}" data-rename-name="${escapeHtml(a.name)}">改名</button>
+          <button type="button" class="ghost sm" data-rename-slug="${escapeHtml(a.slug)}">改名</button>
+          ${errBadge}
         </div>
-        <div class="mono muted">${escapeHtml(a.biz)}</div>
-      </td>
-      <td class="col-freq">${renderFreqSelect(a)}</td>
-      <td class="col-count">${a.article_count ?? 0}</td>
-      <td class="col-act">
-        <button type="button" class="sm" data-copy="${escapeHtml(a.feed_url)}">复制 RSS</button>
-      </td>
-    </tr>
-  `).join("");
+      `;
+    const syncText = formatRelativeSync(a.last_synced_at);
+    const syncTitle = a.last_synced_at ? `最近同步：${formatTs(a.last_synced_at)}` : "尚未执行过同步";
+    const metaHtml = `
+      <div class="acc-meta">
+        <span title="${escapeHtml(syncTitle)}">${escapeHtml(syncText)}</span>
+        ·
+        <span class="mono" title="${escapeHtml(a.biz)}">${escapeHtml(truncateBiz(a.biz))}</span>
+      </div>
+    `;
+    const delHtml = isConfirmingDel
+      ? `
+        <button type="button" class="danger sm" data-delete-confirm="${escapeHtml(a.slug)}" data-delete-name="${escapeHtml(a.name)}">确认删除</button>
+        <button type="button" class="ghost sm" data-delete-cancel>取消</button>
+      `
+      : `<button type="button" class="ghost danger-text sm" data-delete-slug="${escapeHtml(a.slug)}">删除</button>`;
+    return `
+      <tr>
+        <td>${nameHtml}${metaHtml}</td>
+        <td class="col-freq">${renderFreqSelect(a)}</td>
+        <td class="col-count">${a.article_count ?? 0}</td>
+        <td class="col-act">
+          <div class="row-actions">
+            <button type="button" class="sm" data-copy="${escapeHtml(a.feed_url)}">复制 RSS</button>
+            <button type="button" class="sm" data-row-sync-slug="${escapeHtml(a.slug)}" title="立即抓取该公众号最新文章">抓一次</button>
+            ${delHtml}
+          </div>
+        </td>
+      </tr>
+    `;
+  }).join("");
+
+  if (editingSlug) {
+    const inp = tbody.querySelector(`[data-rename-input="${CSS.escape(editingSlug)}"]`);
+    if (inp) {
+      inp.focus();
+      inp.select();
+    }
+  }
+}
+
+async function submitInlineRename(slug) {
+  const inp = document.querySelector(`[data-rename-input="${CSS.escape(slug)}"]`);
+  if (!inp) return;
+  const nextName = inp.value.trim();
+  const current = allAccounts.find((a) => a.slug === slug);
+  if (!nextName) {
+    showToast("公众号名称不能为空", "err");
+    inp.focus();
+    return;
+  }
+  if (current && nextName === current.name) {
+    editingSlug = null;
+    renderAccountsTable();
+    return;
+  }
+  inp.disabled = true;
+  try {
+    const res = await apiFetch(`/admin/accounts/${encodeURIComponent(slug)}`, {
+      method: "PATCH",
+      body: JSON.stringify({ name: nextName }),
+    });
+    allAccounts = allAccounts.map((a) => (a.slug === slug ? res.account : a));
+    editingSlug = null;
+    renderAccountsTable();
+    showToast(`已改名为「${nextName}」`, "ok");
+  } catch (err) {
+    inp.disabled = false;
+    showToast(`改名失败：${err.message}`, "err");
+  }
 }
 
 async function connectAndLoad(rawToken) {
@@ -749,6 +1182,7 @@ async function connectAndLoad(rawToken) {
     return true;
   } catch (err) {
     isConnected = false;
+    schedulerMeta = null;
     localStorage.removeItem(STORAGE_KEY);
     const errText = `连接失败：${err.message}`;
     $("quickTokenMsg").textContent = errText;
@@ -767,7 +1201,6 @@ function renderGenerateResult(data) {
   const results = data.results || [];
   lastBatchOpml = data.batch_opml_xml || "";
 
-  // Single valid item -> clean focused card with prominent RSS link bar
   const validItems = results.filter((r) => r.status === "created" || r.status === "existed");
   if (results.length === 1 && validItems.length === 1) {
     const item = validItems[0];
@@ -799,14 +1232,12 @@ function renderGenerateResult(data) {
     return;
   }
 
-  // Single error -> direct error message
   if (results.length === 1 && results[0].status === "error") {
     box.className = "box err";
     box.textContent = `解析失败：${results[0].error}`;
     return;
   }
 
-  // Multiple items -> compact table + single "导出本次 OPML" button
   const opmlBtn = lastBatchOpml
     ? '<button type="button" class="primary sm" id="downloadBatchOpmlBtn">导出本次 OPML</button>'
     : "";
@@ -839,7 +1270,7 @@ function renderGenerateResult(data) {
           <div><strong>${escapeHtml(a.name)}</strong></div>
           <div class="mono muted">${escapeHtml(a.feed_url)}</div>
         </td>
-        <td class="col-act">
+        <td style="width:96px; text-align:right;">
           <button type="button" class="sm" data-copy="${escapeHtml(a.feed_url)}">复制 RSS</button>
         </td>
       </tr>
@@ -867,7 +1298,7 @@ async function handleGenerate() {
   const raw = $("linksInput").value.trim();
   if (!raw) return;
   if (!isConnected) {
-    openSettings("token");
+    openModal("token");
     return;
   }
 
@@ -893,28 +1324,58 @@ async function handleGenerate() {
   }
 }
 
-// Event Listeners
-$("tokenPill").addEventListener("click", () => openSettings("token"));
-$("cookiePill").addEventListener("click", () => openSettings("cookie"));
-$("openSettingsBtn").addEventListener("click", () => openSettings("token"));
-$("cookieBannerBtn").addEventListener("click", () => openSettings("cookie"));
-$("closeSettingsBtn").addEventListener("click", closeSettings);
-$("settingsModal").addEventListener("click", (e) => {
-  if (e.target === $("settingsModal")) closeSettings();
+// Header & modal triggers
+$("tokenPill").addEventListener("click", () => openModal("token"));
+$("cookiePill").addEventListener("click", () => openModal("cookie"));
+$("openSettingsBtn").addEventListener("click", () => openModal("settings"));
+$("cookieBannerBtn").addEventListener("click", () => openModal("cookie"));
+
+document.querySelectorAll("[data-close-modal]").forEach((btn) => {
+  btn.addEventListener("click", closeAllModals);
 });
+["tokenModal", "cookieModal", "settingsModal"].forEach((id) => {
+  $(id).addEventListener("click", (e) => {
+    if (e.target === $(id)) closeAllModals();
+  });
+});
+
 document.addEventListener("keydown", (e) => {
-  if (e.key === "Escape" && !$("settingsModal").classList.contains("hidden")) {
-    closeSettings();
+  if (e.key === "Escape") {
+    const anyModalOpen = ["tokenModal", "cookieModal", "settingsModal"].some(
+      (id) => !$(id).classList.contains("hidden")
+    );
+    if (anyModalOpen) {
+      closeAllModals();
+    } else if (editingSlug) {
+      editingSlug = null;
+      renderAccountsTable();
+    } else if (confirmDeleteSlug) {
+      confirmDeleteSlug = null;
+      renderAccountsTable();
+    }
   }
 });
 
+// Connect / disconnect
 $("quickConnectBtn").addEventListener("click", () => connectAndLoad($("quickTokenInput").value));
 $("quickTokenInput").addEventListener("keydown", (e) => {
   if (e.key === "Enter") connectAndLoad($("quickTokenInput").value);
 });
-$("modalConnectBtn").addEventListener("click", () => connectAndLoad($("modalTokenInput").value));
-$("modalTokenInput").addEventListener("keydown", (e) => {
-  if (e.key === "Enter") connectAndLoad($("modalTokenInput").value);
+$("modalConnectBtn").addEventListener("click", async () => {
+  const ok = await connectAndLoad($("modalTokenInput").value);
+  if (ok) {
+    showToast("已连接服务", "ok");
+    closeAllModals();
+  }
+});
+$("modalTokenInput").addEventListener("keydown", async (e) => {
+  if (e.key === "Enter") {
+    const ok = await connectAndLoad($("modalTokenInput").value);
+    if (ok) {
+      showToast("已连接服务", "ok");
+      closeAllModals();
+    }
+  }
 });
 $("disconnectBtn").addEventListener("click", () => {
   localStorage.removeItem(STORAGE_KEY);
@@ -922,16 +1383,23 @@ $("disconnectBtn").addEventListener("click", () => {
   $("quickTokenInput").value = "";
   isConnected = false;
   authStatus = "unknown";
+  authUpdatedAt = null;
+  schedulerMeta = null;
   allAccounts = [];
+  editingSlug = null;
+  confirmDeleteSlug = null;
   $("modalTokenMsg").textContent = "已清除本地保存的 Token。";
   $("modalTokenMsg").style.color = "var(--muted)";
   updateHeaderState();
   renderAccountsTable();
+  showToast("已断开连接");
 });
 
+// Hero generator
 $("generateBtn").addEventListener("click", handleGenerate);
 $("linksInput").addEventListener("input", () => {
   $("clearInputBtn").classList.toggle("hidden", !$("linksInput").value.trim());
+  autoResizeLinksInput();
 });
 $("linksInput").addEventListener("keydown", (e) => {
   if ((e.metaKey || e.ctrlKey) && e.key === "Enter") {
@@ -943,12 +1411,17 @@ $("clearInputBtn").addEventListener("click", () => {
   $("linksInput").value = "";
   $("clearInputBtn").classList.add("hidden");
   $("genResult").classList.add("hidden");
+  autoResizeLinksInput();
   $("linksInput").focus();
 });
 
-$("refreshBtn").addEventListener("click", () => connectAndLoad());
+$("refreshBtn").addEventListener("click", async () => {
+  const ok = await connectAndLoad();
+  if (ok) showToast("列表已刷新");
+});
 $("filterInput").addEventListener("input", renderAccountsTable);
 
+// Cookie save / refresh
 $("saveCookieBtn").addEventListener("click", async () => {
   const cookie = $("cookieInput").value.trim();
   const msg = $("cookieMsg");
@@ -970,6 +1443,7 @@ $("saveCookieBtn").addEventListener("click", async () => {
       ? `已保存（长度 ${d.cookie_length}），但缺少字段：${missing.join(", ")}`
       : `Cookie 保存成功（长度 ${d.cookie_length}，状态正常）。`;
     await loadAuthStatus();
+    showToast(missing.length ? "Cookie 已保存（部分字段缺失）" : "Cookie 已更新", missing.length ? "info" : "ok");
   } catch (err) {
     msg.className = "box err";
     msg.textContent = `保存失败：${err.message}`;
@@ -986,12 +1460,14 @@ $("authRefreshBtn").addEventListener("click", async () => {
     msg.className = "box ok";
     msg.textContent = `续期成功，已更新字段：${(d.refreshed_keys || []).join(", ") || "无变更（当前会话仍有效）"}`;
     await loadAuthStatus();
+    showToast("Cookie 续期成功", "ok");
   } catch (err) {
     msg.className = "box err";
     msg.textContent = `续期失败：${err.message}`;
   }
 });
 
+// Runtime settings save
 $("saveSettingsBtn").addEventListener("click", async () => {
   const msg = $("settingsMsg");
   const intervalVal = Number($("settingIntervalInput").value);
@@ -1013,18 +1489,35 @@ $("saveSettingsBtn").addEventListener("click", async () => {
         feed_title_prefix: $("settingPrefixInput").value,
       }),
     });
+    schedulerMeta = d;
+    defaultSyncIntervalHours = d.sync_interval_hours;
     $("settingIntervalInput").value = d.sync_interval_hours;
     $("settingQuietInput").value = d.quiet_hours;
     $("settingPrefixInput").value = d.feed_title_prefix;
     msg.className = "box ok";
     msg.textContent = "设置已保存并立即生效（无需重启容器）。";
+    renderSchedulerStatus();
+    renderAccountsTable();
+    showToast("设置已保存并生效", "ok");
   } catch (err) {
     msg.className = "box err";
     msg.textContent = `保存失败：${err.message}`;
   }
 });
 
-// Delegated clicks for Copy / Rename / Single Sync / Batch OPML download
+// Inline rename Enter key support
+document.addEventListener("keydown", (e) => {
+  const target = e.target;
+  if (!(target instanceof HTMLInputElement)) return;
+  const slug = target.getAttribute("data-rename-input");
+  if (!slug) return;
+  if (e.key === "Enter") {
+    e.preventDefault();
+    submitInlineRename(slug);
+  }
+});
+
+// Delegated clicks for Copy / Inline Rename / Single & Row Sync / Inline Delete / Batch OPML download
 document.addEventListener("click", async (e) => {
   const target = e.target;
   if (!(target instanceof HTMLElement)) return;
@@ -1042,17 +1535,77 @@ document.addEventListener("click", async (e) => {
 
   const renameSlug = target.getAttribute("data-rename-slug");
   if (renameSlug) {
-    const oldName = target.getAttribute("data-rename-name") || "";
-    const nextName = prompt("请输入新的公众号名称：", oldName);
-    if (!nextName || nextName.trim() === oldName) return;
+    confirmDeleteSlug = null;
+    editingSlug = renameSlug;
+    renderAccountsTable();
+    return;
+  }
+
+  const renameSaveSlug = target.getAttribute("data-rename-save");
+  if (renameSaveSlug) {
+    await submitInlineRename(renameSaveSlug);
+    return;
+  }
+
+  if (target.hasAttribute("data-rename-cancel")) {
+    editingSlug = null;
+    renderAccountsTable();
+    return;
+  }
+
+  const delSlug = target.getAttribute("data-delete-slug");
+  if (delSlug) {
+    editingSlug = null;
+    confirmDeleteSlug = delSlug;
+    renderAccountsTable();
+    return;
+  }
+
+  if (target.hasAttribute("data-delete-cancel")) {
+    confirmDeleteSlug = null;
+    renderAccountsTable();
+    return;
+  }
+
+  const delConfirmSlug = target.getAttribute("data-delete-confirm");
+  if (delConfirmSlug) {
+    const delName = target.getAttribute("data-delete-name") || delConfirmSlug;
+    target.disabled = true;
     try {
-      await apiFetch(`/admin/accounts/${encodeURIComponent(renameSlug)}`, {
-        method: "PATCH",
-        body: JSON.stringify({ name: nextName.trim() }),
+      await apiFetch(`/admin/accounts/${encodeURIComponent(delConfirmSlug)}`, {
+        method: "DELETE",
       });
+      allAccounts = allAccounts.filter((a) => a.slug !== delConfirmSlug);
+      confirmDeleteSlug = null;
+      renderAccountsTable();
+      showToast(`已删除「${delName}」`, "ok");
+    } catch (err) {
+      target.disabled = false;
+      showToast(`删除失败：${err.message}`, "err");
+    }
+    return;
+  }
+
+  const rowSyncSlug = target.getAttribute("data-row-sync-slug");
+  if (rowSyncSlug) {
+    target.disabled = true;
+    target.textContent = "抓取中";
+    try {
+      const res = await apiFetch(`/admin/sync?slug=${encodeURIComponent(rowSyncSlug)}`, {
+        method: "POST",
+      });
+      const acc = (res.accounts || [])[0] || {};
+      if (res.status === "ok") {
+        showToast(`抓取完成：新增 ${acc.fetched ?? 0} 篇，跳过 ${acc.skipped ?? 0} 篇`, "ok");
+      } else {
+        showToast(`抓取结束（${res.status}）${res.error ? `：${res.error}` : ""}`, "err");
+      }
       await connectAndLoad();
     } catch (err) {
-      alert(`改名失败：${err.message}`);
+      showToast(`抓取失败：${err.message}`, "err");
+    } finally {
+      target.disabled = false;
+      target.textContent = "抓一次";
     }
     return;
   }
@@ -1064,6 +1617,7 @@ document.addEventListener("click", async (e) => {
     const note = $("singleSyncNote");
     if (note) {
       note.textContent = "正在通过微信读书抓取最新 1 篇文章...";
+      note.style.color = "var(--muted)";
       note.classList.remove("hidden");
     }
     try {
@@ -1076,12 +1630,14 @@ document.addEventListener("click", async (e) => {
           ? `抓取完成：新增 ${acc.fetched ?? 0} 篇，跳过 ${acc.skipped ?? 0} 篇${acc.name ? `（名称已同步为 ${acc.name}）` : ""}`
           : `抓取结束（状态：${res.status}）${res.error ? `：${res.error}` : ""}`;
       }
+      showToast(res.status === "ok" ? "抓取完成" : `抓取结束（${res.status}）`, res.status === "ok" ? "ok" : "err");
       await connectAndLoad();
     } catch (err) {
       if (note) {
         note.textContent = `抓取失败：${err.message}`;
         note.style.color = "var(--err)";
       }
+      showToast(`抓取失败：${err.message}`, "err");
     } finally {
       target.disabled = false;
       target.textContent = "立即抓取 1 篇";
@@ -1107,9 +1663,11 @@ document.addEventListener("change", async (e) => {
     allAccounts = allAccounts.map((a) => (a.slug === slug ? updated : a));
     target.setAttribute("data-prev-val", nextVal);
     target.className = nextVal ? "freq-select custom" : "freq-select";
+    const label = nextVal === "" ? `默认 (${formatIntervalNum(defaultSyncIntervalHours)}h)` : `每 ${nextVal}h`;
+    showToast(`已更新抓取频率为 ${label}`, "ok");
   } catch (err) {
     target.value = prevVal;
-    alert(`更新抓取频率失败：${err.message}`);
+    showToast(`更新抓取频率失败：${err.message}`, "err");
   } finally {
     target.disabled = false;
   }

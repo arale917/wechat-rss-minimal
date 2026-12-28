@@ -581,11 +581,13 @@ def test_runtime_settings_api_persists_and_applies_to_rss_and_opml(tmp_path: Pat
         # Default quiet_hours is 00:30-07:30
         g1 = client.get("/admin/settings", headers=headers)
         assert g1.status_code == 200
-        assert g1.json() == {
-            "sync_interval_hours": 6.0,
-            "quiet_hours": "00:30-07:30",
-            "feed_title_prefix": "公众号-",
-        }
+        g1_data = g1.json()
+        assert g1_data["sync_interval_hours"] == 6.0
+        assert g1_data["quiet_hours"] == "00:30-07:30"
+        assert g1_data["feed_title_prefix"] == "公众号-"
+        assert g1_data["scheduler_enabled"] is False
+        assert isinstance(g1_data["in_quiet_hours"], bool)
+        assert g1_data["last_sync_at"] is None
 
         # Invalid interval or quiet hours rejected
         assert (
@@ -620,11 +622,13 @@ def test_runtime_settings_api_persists_and_applies_to_rss_and_opml(tmp_path: Pat
             headers=headers,
         )
         assert u1.status_code == 200
-        assert u1.json() == {
-            "sync_interval_hours": 3.5,
-            "quiet_hours": "01:00-06:30",
-            "feed_title_prefix": "",
-        }
+        u1_data = u1.json()
+        assert u1_data["sync_interval_hours"] == 3.5
+        assert u1_data["quiet_hours"] == "01:00-06:30"
+        assert u1_data["feed_title_prefix"] == ""
+        assert u1_data["scheduler_enabled"] is False
+        assert isinstance(u1_data["in_quiet_hours"], bool)
+        assert u1_data["last_sync_at"] is None
 
         feed_xml = client.get("/feed/MzA4NDEzNTMyMA.xml").text
         assert "<title>测试号</title>" in feed_xml
@@ -637,9 +641,69 @@ def test_runtime_settings_api_persists_and_applies_to_rss_and_opml(tmp_path: Pat
         assert "静默时段" in ui.text
 
     # Persists across app restarts (same SQLite DB)
+    db.set_last_sync_at(1735056000)
     with TestClient(create_app(settings)) as client2:
         g2 = client2.get("/admin/settings", headers=headers)
         assert g2.status_code == 200
         assert g2.json()["sync_interval_hours"] == 3.5
         assert g2.json()["quiet_hours"] == "01:00-06:30"
         assert g2.json()["feed_title_prefix"] == ""
+        assert g2.json()["last_sync_at"] == 1735056000
+
+
+def test_delete_account_cascades_and_admin_ui_ux_elements(tmp_path: Path):
+    settings = _make_settings(tmp_path, admin_token="ux-token")
+    headers = {"X-Admin-Token": "ux-token"}
+    db = Database(settings.db_path)
+    db.upsert_account("MzA4NDEzNTMyMA==", "MzA4NDEzNTMyMA", "待删号")
+    db.mark_account_synced("MzA4NDEzNTMyMA==", error="mock timeout")
+    db.upsert_article(
+        biz="MzA4NDEzNTMyMA==",
+        guid="g_del_1",
+        canonical_url="https://mp.weixin.qq.com/s/del1",
+        title="随号删除的文章",
+        author="作者",
+        published_at=1735056000,
+        raw_meta_json="{}",
+        raw_html="<p>hi</p>",
+        clean_html="<p>hi</p>",
+        fetch_status="ok",
+    )
+
+    with TestClient(create_app(settings)) as client:
+        listed = client.get("/admin/accounts", headers=headers)
+        assert listed.status_code == 200
+        acc = listed.json()["accounts"][0]
+        assert acc["last_error"] == "mock timeout"
+        assert acc["article_count"] == 1
+
+        # Unknown slug returns 404
+        assert client.delete("/admin/accounts/doesnotexist", headers=headers).status_code == 404
+
+        # Deleting removes account and cascades articles
+        deleted = client.delete("/admin/accounts/MzA4NDEzNTMyMA", headers=headers)
+        assert deleted.status_code == 200
+        assert deleted.json() == {
+            "deleted": True,
+            "slug": "MzA4NDEzNTMyMA",
+            "biz": "MzA4NDEzNTMyMA==",
+        }
+        assert db.get_account_by_slug("MzA4NDEzNTMyMA") is None
+        assert db.list_ok_articles("MzA4NDEzNTMyMA==") == []
+
+        # UI contains split modals, theme toggle, toast, status strip, and no native dialogs
+        ui = client.get("/admin/ui").text
+        for needle in (
+            "tokenModal",
+            "cookieModal",
+            "settingsModal",
+            "themeToggleBtn",
+            "toastContainer",
+            "schedulerStatusStrip",
+            "data-delete-slug",
+            "data-row-sync-slug",
+        ):
+            assert needle in ui
+        assert "prompt(" not in ui
+        assert "confirm(" not in ui
+        assert "alert(" not in ui

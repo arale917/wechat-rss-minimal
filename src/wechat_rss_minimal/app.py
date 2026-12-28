@@ -519,6 +519,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             "sync_interval_hours": acc.get("sync_interval_hours"),
             "article_count": acc.get("article_count", 0),
             "last_synced_at": acc.get("last_synced_at"),
+            "last_error": acc.get("last_error") or None,
             "feed_url": f"{cfg.normalized_feed_base_url}/feed/{slug}.xml",
         }
 
@@ -674,6 +675,14 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         updated["article_count"] = len(ok_articles)
         return {"account": _format_account(updated)}
 
+    @app.delete("/admin/accounts/{slug}", dependencies=[Depends(require_admin)])
+    def delete_account_endpoint(slug: str) -> dict[str, Any]:
+        existing = db.get_account_by_slug(slug)
+        if existing is None:
+            raise HTTPException(status_code=404, detail="公众号不存在")
+        db.delete_account(existing["biz"])
+        return {"deleted": True, "slug": slug, "biz": existing["biz"]}
+
     @app.post("/admin/accounts/batch", dependencies=[Depends(require_admin)])
     def batch_import_accounts(payload: AccountBatchImportPayload) -> dict[str, Any]:
         try:
@@ -823,14 +832,25 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             "opml_url": f"{cfg.normalized_feed_base_url}/opml.xml",
         }
 
-    @app.get("/admin/settings", dependencies=[Depends(require_admin)])
-    def get_admin_settings() -> dict[str, Any]:
+    def _runtime_settings_payload() -> dict[str, Any]:
         eff = _effective_settings(cfg, db)
+        quiet = eff.parsed_quiet_hours()
+        in_quiet = bool(
+            quiet is not None and _is_in_quiet_hours(datetime.now(TZ_SHANGHAI), quiet)
+        )
+        last_sync_raw = db.get_state("last_sync_at")
         return {
             "sync_interval_hours": eff.sync_interval_hours,
             "quiet_hours": eff.quiet_hours,
             "feed_title_prefix": eff.feed_title_prefix,
+            "scheduler_enabled": bool(cfg.enable_scheduler),
+            "in_quiet_hours": in_quiet,
+            "last_sync_at": int(last_sync_raw) if last_sync_raw else None,
         }
+
+    @app.get("/admin/settings", dependencies=[Depends(require_admin)])
+    def get_admin_settings() -> dict[str, Any]:
+        return _runtime_settings_payload()
 
     @app.put("/admin/settings", dependencies=[Depends(require_admin)])
     async def update_admin_settings(payload: RuntimeSettingsPayload) -> dict[str, Any]:
@@ -864,12 +884,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             }
         )
         reload_event.set()
-        eff = _effective_settings(cfg, db)
-        return {
-            "sync_interval_hours": eff.sync_interval_hours,
-            "quiet_hours": eff.quiet_hours,
-            "feed_title_prefix": eff.feed_title_prefix,
-        }
+        return _runtime_settings_payload()
 
     @app.get("/admin/auth/status", dependencies=[Depends(require_admin)])
     def get_auth_status() -> dict[str, Any]:

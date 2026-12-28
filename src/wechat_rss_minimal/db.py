@@ -160,6 +160,11 @@ class Database:
             row = conn.execute("SELECT * FROM accounts WHERE biz = ?", (biz,)).fetchone()
             return dict(row) if row else None
 
+    def delete_account(self, biz: str) -> bool:
+        with self.connect() as conn:
+            cur = conn.execute("DELETE FROM accounts WHERE biz = ?", (biz,))
+            return cur.rowcount > 0
+
     def mark_account_synced(self, biz: str, error: str | None = None) -> None:
         now = _now_ts()
         with self.connect() as conn:
