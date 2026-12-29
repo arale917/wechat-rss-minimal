@@ -746,6 +746,8 @@ let allAccounts = [];
 let lastBatchOpml = "";
 let defaultSyncIntervalHours = 6;
 let schedulerMeta = null;
+let bgSyncTimer = null;
+let bgSyncTicks = 0;
 let editingSlug = null;
 let confirmDeleteSlug = null;
 
@@ -800,11 +802,6 @@ function formatLag(seconds) {
 function formatIntervalNum(val) {
   const n = Number(val);
   return Number.isFinite(n) ? String(n) : "6";
-}
-
-function truncateBiz(biz) {
-  const s = String(biz || "");
-  return s.length > 14 ? s.slice(0, 12) + "…" : s;
 }
 
 function showToast(message, variant = "info") {
@@ -964,11 +961,42 @@ function renderSchedulerStatus() {
   if (schedulerMeta.last_sync_at) {
     parts.push(`最近同步 ${formatRelativeAgo(schedulerMeta.last_sync_at)}`);
   }
+  if ((schedulerMeta.bg_sync_pending ?? 0) > 0) {
+    parts.push(`后台抓取队列进行中（约 ${schedulerMeta.bg_sync_pending} 个）`);
+  }
   const dotCls = !schedulerMeta.scheduler_enabled
     ? "dot"
     : (schedulerMeta.in_quiet_hours ? "dot warn" : "dot ok");
   strip.innerHTML = `<span class="${dotCls}"></span><span>${escapeHtml(parts.join(" · "))}</span>`;
   strip.classList.remove("hidden");
+}
+
+function stopBgSyncPolling() {
+  if (bgSyncTimer !== null) {
+    clearInterval(bgSyncTimer);
+    bgSyncTimer = null;
+  }
+  bgSyncTicks = 0;
+}
+
+function startBgSyncPolling() {
+  if (bgSyncTimer !== null) return;
+  bgSyncTicks = 0;
+  bgSyncTimer = setInterval(async () => {
+    bgSyncTicks += 1;
+    if (!isConnected || bgSyncTicks > 120) {
+      stopBgSyncPolling();
+      return;
+    }
+    if (editingSlug || confirmDeleteSlug) {
+      await loadRuntimeSettings();
+    } else {
+      await connectAndLoad();
+    }
+    if ((schedulerMeta?.bg_sync_pending ?? 0) <= 0) {
+      stopBgSyncPolling();
+    }
+  }, 8000);
 }
 
 function updateHeaderState() {
@@ -1037,7 +1065,12 @@ async function loadRuntimeSettings() {
     $("settingQuietInput").value = d.quiet_hours ?? "";
     $("settingPrefixInput").value = d.feed_title_prefix ?? "";
     renderSchedulerStatus();
-    renderAccountsTable();
+    if (!editingSlug && !confirmDeleteSlug) {
+      renderAccountsTable();
+    }
+    if ((d.bg_sync_pending ?? 0) > 0) {
+      startBgSyncPolling();
+    }
   } catch (_) {}
 }
 
@@ -1129,13 +1162,11 @@ function renderAccountsTable() {
     const syncText = formatRelativeSync(a.last_synced_at);
     const syncTitle = a.last_synced_at ? `最近同步：${formatTs(a.last_synced_at)}` : "尚未执行过同步";
     const lagHtml = (a.latest_lag_seconds !== null && a.latest_lag_seconds !== undefined)
-      ? ` · <span title="${escapeHtml(`最近文章发布于 ${formatTs(a.latest_published_at)}，抓取于 ${formatTs(a.latest_fetched_at)}`)}">延迟 ${escapeHtml(formatLag(a.latest_lag_seconds))}</span>`
+      ? ` · <span title="${escapeHtml(`最近文章发布于 ${formatTs(a.latest_published_at)}，抓取于 ${formatTs(a.latest_fetched_at)}`)}">最新一篇在发文后 ${escapeHtml(formatLag(a.latest_lag_seconds))}抓到</span>`
       : "";
     const metaHtml = `
       <div class="acc-meta">
         <span title="${escapeHtml(syncTitle)}">${escapeHtml(syncText)}</span>${lagHtml}
-        ·
-        <span class="mono" title="${escapeHtml(a.biz)}">${escapeHtml(truncateBiz(a.biz))}</span>
       </div>
     `;
     const delHtml = isConfirmingDel
@@ -1151,7 +1182,7 @@ function renderAccountsTable() {
         <td class="col-count">${a.article_count ?? 0}</td>
         <td class="col-act">
           <div class="row-actions">
-            <button type="button" class="sm" data-copy="${escapeHtml(a.feed_url)}">复制 RSS</button>
+            <button type="button" class="sm" data-copy="${escapeHtml(a.feed_url)}" title="${escapeHtml(`复制 RSS 链接（${a.biz}）`)}">复制 RSS</button>
             <button type="button" class="sm" data-row-sync-slug="${escapeHtml(a.slug)}" title="立即抓取该公众号最新文章">抓一次</button>
             ${delHtml}
           </div>
@@ -1319,6 +1350,11 @@ function renderGenerateResult(data) {
     `;
   }).join("");
 
+  const queuedCount = Number(data.queued_sync_count || 0);
+  const bgNoteHtml = queuedCount > 0
+    ? `<div class="muted" style="margin-bottom:8px;">已在后台按防风控节奏逐个抓取 ${queuedCount} 个待抓公众号（自动跳过已有文章的订阅；列表将自动刷新，关闭页面后台也会继续）。</div>`
+    : "";
+
   box.className = data.error_count ? "box warn" : "box ok";
   box.innerHTML = `
     <div class="row" style="justify-content:space-between; margin-bottom:6px;">
@@ -1328,6 +1364,7 @@ function renderGenerateResult(data) {
       </div>
       ${opmlBtn}
     </div>
+    ${bgNoteHtml}
     <div class="table-wrap">
       <table>
         <tbody>${rowsHtml}</tbody>
@@ -1354,13 +1391,16 @@ async function handleGenerate() {
   try {
     const data = await apiFetch("/admin/accounts/batch", {
       method: "POST",
-      body: JSON.stringify({ lines: raw }),
+      body: JSON.stringify({ lines: raw, auto_sync: true }),
     });
     renderGenerateResult(data);
     await connectAndLoad();
 
     // Auto-fetch latest 1 article (and resolve real account name) for single-account additions.
     const results = data.results || [];
+    if (results.length > 1 && (data.queued_sync_count ?? 0) > 0) {
+      startBgSyncPolling();
+    }
     const single = results.length === 1 ? results[0] : null;
     if (
       single &&
@@ -1476,6 +1516,7 @@ $("modalTokenInput").addEventListener("keydown", async (e) => {
 });
 $("disconnectBtn").addEventListener("click", () => {
   localStorage.removeItem(STORAGE_KEY);
+  stopBgSyncPolling();
   $("modalTokenInput").value = "";
   $("quickTokenInput").value = "";
   isConnected = false;

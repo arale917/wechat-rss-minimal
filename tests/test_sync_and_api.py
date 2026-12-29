@@ -841,4 +841,106 @@ def test_admin_accounts_exposes_latest_lag_and_ui_updates(tmp_path: Path):
         ui = client.get("/admin/ui").text
         assert "acc-name-btn" in ui
         assert "formatLag" in ui
+        assert "最新一篇在发文后" in ui
+        assert "truncateBiz" not in ui
         assert ">改名</button>" not in ui
+
+
+@respx.mock
+def test_batch_import_auto_sync_queues_only_zero_article_accounts(tmp_path: Path):
+    import time
+
+    from wechat_rss_minimal.url_utils import biz_to_mp_wxs
+
+    settings = _make_settings(tmp_path, admin_token="batch-bg-token")
+    headers = {"X-Admin-Token": "batch-bg-token"}
+    db = Database(settings.db_path)
+    db.set_auth("wr_vid=1; wr_skey=k1; wr_rt=r1")
+
+    biz_with_art = "MzA4NDEzNTMyMA=="  # already subscribed, 1 article -> MUST be skipped
+    biz_zero_art = "MzI1OTAwNDc1MA=="  # already subscribed, 0 articles -> MUST be synced
+    biz_brand_new = "MzA5NTQ0NjU3Mw=="  # brand new -> MUST be synced
+
+    db.upsert_account(biz_with_art, "MzA4NDEzNTMyMA", "已有文章号")
+    db.upsert_article(
+        biz=biz_with_art,
+        guid="g_existing_1",
+        canonical_url="https://mp.weixin.qq.com/s/existing_1",
+        title="旧文",
+        author="作者",
+        published_at=1735056000,
+        raw_meta_json="{}",
+        raw_html="<p>old</p>",
+        clean_html="<p>old</p>",
+        fetch_status="ok",
+    )
+    db.upsert_account(biz_zero_art, "MzI1OTAwNDc1MA", "MzI1OTAw")
+
+    book_names = {
+        biz_to_mp_wxs(biz_zero_art): "零篇补抓号",
+        biz_to_mp_wxs(biz_brand_new): "全新导入号",
+    }
+    requested_books: list[str] = []
+
+    def _cover_handler(request: httpx.Request) -> httpx.Response:
+        book_id = request.url.params.get("bookId", "")
+        requested_books.append(book_id)
+        return httpx.Response(
+            200,
+            json={
+                "name": book_names.get(book_id, "未知"),
+                "reviewId": f"rev_{book_id}",
+                "title": f"文章_{book_id}",
+                "url": f"https://mp.weixin.qq.com/s/{book_id}",
+            },
+        )
+
+    respx.get(WEREAD_COVER_URL).mock(side_effect=_cover_handler)
+    respx.get(WEREAD_CONTENT_URL).mock(
+        return_value=httpx.Response(
+            200,
+            headers={"Content-Type": "text/html; charset=utf-8"},
+            text=(
+                '<html><script>var ct="1735056000";</script>'
+                '<body><div id="js_content"><p>正文内容</p></div></body></html>'
+            ),
+        )
+    )
+
+    with TestClient(create_app(settings)) as client:
+        st_before = client.get("/admin/settings", headers=headers)
+        assert st_before.status_code == 200
+        assert st_before.json()["bg_sync_pending"] == 0
+
+        resp = client.post(
+            "/admin/accounts/batch",
+            json={
+                "lines": f"{biz_with_art} {biz_zero_art} {biz_brand_new}",
+                "auto_sync": True,
+            },
+            headers=headers,
+        )
+        assert resp.status_code == 200
+        body = resp.json()
+        assert body["total"] == 3
+        assert body["created_count"] == 1
+        assert body["existed_count"] == 2
+        assert body["queued_sync_count"] == 2
+
+        deadline = time.monotonic() + 5.0
+        while time.monotonic() < deadline:
+            st = client.get("/admin/settings", headers=headers).json()
+            if st["bg_sync_pending"] == 0 and len(requested_books) >= 2:
+                break
+            time.sleep(0.05)
+
+        ui = client.get("/admin/ui").text
+        assert "auto_sync: true" in ui
+        assert "startBgSyncPolling" in ui
+
+    assert set(requested_books) == set(book_names.keys())
+    assert biz_to_mp_wxs(biz_with_art) not in requested_books
+    assert db.get_account_by_biz(biz_zero_art)["name"] == "零篇补抓号"
+    assert db.get_account_by_biz(biz_brand_new)["name"] == "全新导入号"
+    assert len(db.list_ok_articles(biz_zero_art)) == 1
+    assert len(db.list_ok_articles(biz_brand_new)) == 1

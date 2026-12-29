@@ -130,6 +130,7 @@ class RuntimeSettingsPayload(BaseModel):
 class AccountBatchImportPayload(BaseModel):
     lines: str
     default_category: str = DEFAULT_CATEGORY
+    auto_sync: bool = False
 
 
 def _seconds_until_next_sync_time(
@@ -295,6 +296,7 @@ async def _scheduler_loop(
     base_settings: Settings,
     stop_event: asyncio.Event,
     reload_event: asyncio.Event,
+    sync_lock: asyncio.Lock,
 ) -> None:
     eff = _effective_settings(base_settings, db)
     fixed_times = eff.parsed_sync_times()
@@ -357,10 +359,12 @@ async def _scheduler_loop(
             continue
 
         try:
-            with WeReadClient() as client:
-                summary = await asyncio.to_thread(
-                    sync_all, db, client, eff, only_bizs=set(due_bizs)
-                )
+            async with sync_lock:
+                eff = _effective_settings(base_settings, db)
+                with WeReadClient() as client:
+                    summary = await asyncio.to_thread(
+                        sync_all, db, client, eff, only_bizs=set(due_bizs)
+                    )
             logger.info(
                 "Scheduled sync finished for %d due account(s): status=%s",
                 len(due_bizs),
@@ -400,17 +404,83 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     db = Database(cfg.db_path)
 
     reload_event = asyncio.Event()
+    sync_lock = asyncio.Lock()
+    bg_state: dict[str, Any] = {
+        "task": None,
+        "pending": set(),
+        "in_flight": 0,
+    }
+
+    async def _run_sync_locked(
+        *,
+        only_slug: str | None = None,
+        only_bizs: set[str] | None = None,
+    ) -> dict[str, Any]:
+        async with sync_lock:
+            eff = _effective_settings(cfg, db)
+            with WeReadClient() as client:
+                return await asyncio.to_thread(
+                    sync_all,
+                    db,
+                    client,
+                    eff,
+                    only_slug=only_slug,
+                    only_bizs=only_bizs,
+                )
+
+    async def _bg_sync_worker() -> None:
+        while bg_state["pending"]:
+            if db.get_auth()["status"] != "ok":
+                bg_state["pending"].clear()
+                break
+            batch = set(bg_state["pending"])
+            bg_state["pending"].clear()
+            bg_state["in_flight"] = len(batch)
+            try:
+                summary = await _run_sync_locked(only_bizs=batch)
+                logger.info(
+                    "Background batch sync finished for %d account(s): status=%s",
+                    len(batch),
+                    summary["status"],
+                )
+                if summary["status"] in ("expired", "rate_limited"):
+                    bg_state["pending"].clear()
+                    break
+            except asyncio.CancelledError:
+                raise
+            except Exception:
+                logger.exception("Background batch sync crashed")
+            finally:
+                bg_state["in_flight"] = 0
+
+    def _enqueue_bg_sync(bizs: list[str]) -> int:
+        if not bizs or db.get_auth()["status"] != "ok":
+            return 0
+        bg_state["pending"].update(bizs)
+        task: asyncio.Task[None] | None = bg_state["task"]
+        if task is None or task.done():
+            bg_state["task"] = asyncio.create_task(_bg_sync_worker())
+        return len(bizs)
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
         stop_event = asyncio.Event()
         task: asyncio.Task[None] | None = None
         if cfg.enable_scheduler:
-            task = asyncio.create_task(_scheduler_loop(db, cfg, stop_event, reload_event))
+            task = asyncio.create_task(
+                _scheduler_loop(db, cfg, stop_event, reload_event, sync_lock)
+            )
         try:
             yield
         finally:
             stop_event.set()
+            bg_task: asyncio.Task[None] | None = bg_state["task"]
+            if bg_task is not None and not bg_task.done():
+                bg_task.cancel()
+                try:
+                    await bg_task
+                except asyncio.CancelledError:
+                    pass
             if task is not None:
                 task.cancel()
                 try:
@@ -708,7 +778,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         return {"deleted": True, "slug": slug, "biz": existing["biz"]}
 
     @app.post("/admin/accounts/batch", dependencies=[Depends(require_admin)])
-    def batch_import_accounts(payload: AccountBatchImportPayload) -> dict[str, Any]:
+    async def batch_import_accounts(payload: AccountBatchImportPayload) -> dict[str, Any]:
         try:
             default_cat = _normalize_category(payload.default_category)
         except ValueError as exc:
@@ -728,6 +798,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
         results: list[dict[str, Any]] = []
         valid_accounts: list[dict[str, Any]] = []
+        need_sync_bizs: list[str] = []
         seen_biz: set[str] = set()
         created_count = 0
         existed_count = 0
@@ -807,8 +878,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 if existing is not None:
                     existed_count += 1
                     ok_articles = db.list_ok_articles(biz, limit=cfg.max_feed_items)
-                    existing_with_count = dict(existing)
-                    existing_with_count["article_count"] = len(ok_articles)
+                    existing_with_count = _attach_article_stats(existing, ok_articles)
+                    if existing_with_count["article_count"] == 0:
+                        need_sync_bizs.append(biz)
                     valid_accounts.append(existing_with_count)
                     results.append(
                         {
@@ -826,6 +898,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 )
                 created_acc["article_count"] = 0
                 created_count += 1
+                need_sync_bizs.append(biz)
                 valid_accounts.append(created_acc)
                 results.append(
                     {
@@ -835,6 +908,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                         "account": _format_account(created_acc),
                     }
                 )
+
+        queued_sync_count = 0
+        if payload.auto_sync and len(results) > 1 and need_sync_bizs:
+            queued_sync_count = _enqueue_bg_sync(need_sync_bizs)
 
         eff = _effective_settings(cfg, db)
         batch_opml = (
@@ -851,6 +928,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             "created_count": created_count,
             "existed_count": existed_count,
             "error_count": error_count,
+            "queued_sync_count": queued_sync_count,
             "results": results,
             "batch_opml_xml": batch_opml,
             "opml_url": f"{cfg.normalized_feed_base_url}/opml.xml",
@@ -870,6 +948,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             "scheduler_enabled": bool(cfg.enable_scheduler),
             "in_quiet_hours": in_quiet,
             "last_sync_at": int(last_sync_raw) if last_sync_raw else None,
+            "bg_sync_pending": len(bg_state["pending"]) + int(bg_state["in_flight"]),
         }
 
     @app.get("/admin/settings", dependencies=[Depends(require_admin)])
@@ -963,7 +1042,6 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @app.post("/admin/sync", dependencies=[Depends(require_admin)])
     async def trigger_sync(slug: str | None = None) -> dict[str, Any]:
-        with WeReadClient() as client:
-            return await asyncio.to_thread(sync_all, db, client, cfg, only_slug=slug)
+        return await _run_sync_locked(only_slug=slug)
 
     return app
