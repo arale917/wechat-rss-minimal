@@ -716,3 +716,65 @@ def test_delete_account_cascades_and_admin_ui_ux_elements(tmp_path: Path):
         assert "prompt(" not in ui
         assert "confirm(" not in ui
         assert "alert(" not in ui
+
+
+@respx.mock
+def test_sync_logs_publish_to_fetch_lag_and_min_weread_lag(tmp_path: Path, caplog):
+    import logging
+    import time
+
+    from wechat_rss_minimal.sync import _format_lag
+
+    assert _format_lag(45) == "45s"
+    assert _format_lag(900) == "15m"
+    assert _format_lag(5100) == "1h25m"
+    assert _format_lag(90000) == "1d1h"
+
+    settings = _make_settings(tmp_path)
+    db = Database(settings.db_path)
+    db.set_auth("wr_vid=1; wr_skey=k1; wr_rt=r1")
+    db.upsert_account("MzA4NDEzNTMyMA==", "MzA4NDEzNTMyMA", "南方周末")
+
+    now = int(time.time())
+    pub_ts = now - 7200  # published 2h ago
+    prev_sync_ts = now - 1800  # last checked 30m ago -> weread_lag >= 1h30m
+    with db.connect() as conn:
+        conn.execute(
+            "UPDATE accounts SET last_synced_at = ? WHERE biz = ?",
+            (prev_sync_ts, "MzA4NDEzNTMyMA=="),
+        )
+
+    respx.get(WEREAD_COVER_URL).mock(
+        return_value=httpx.Response(
+            200,
+            json={
+                "name": "南方周末",
+                "reviewId": "r_lag_1",
+                "title": "延迟测试文",
+                "url": "https://mp.weixin.qq.com/s/lag_1",
+            },
+        )
+    )
+    respx.get(WEREAD_CONTENT_URL).mock(
+        return_value=httpx.Response(
+            200,
+            headers={"Content-Type": "text/html; charset=utf-8"},
+            text=(
+                f'<html><script>var ct="{pub_ts}";</script>'
+                '<body><div id="js_content"><p>正文内容</p></div></body></html>'
+            ),
+        )
+    )
+
+    with caplog.at_level(logging.INFO, logger="wechat_rss_minimal.sync"):
+        with WeReadClient() as client:
+            res = sync_all(db, client, settings)
+
+    assert res["status"] == "ok"
+    saved_logs = [r.message for r in caplog.records if "Saved article:" in r.message]
+    assert len(saved_logs) == 1
+    assert "[南方周末] 延迟测试文" in saved_logs[0]
+    assert "pub=" in saved_logs[0]
+    assert "fetched=" in saved_logs[0]
+    assert "lag=2h" in saved_logs[0]
+    assert "weread_lag>=1h30m" in saved_logs[0]

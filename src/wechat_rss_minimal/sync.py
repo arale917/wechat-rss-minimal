@@ -4,10 +4,11 @@ import json
 import logging
 import random
 import time
+from datetime import datetime
 from typing import Any
 
 from wechat_rss_minimal.cleaner import ArticleFetchError, extract_and_clean_article
-from wechat_rss_minimal.config import Settings
+from wechat_rss_minimal.config import TZ_SHANGHAI, Settings
 from wechat_rss_minimal.db import Database
 from wechat_rss_minimal.rss import make_stable_guid
 from wechat_rss_minimal.url_utils import biz_to_mp_wxs, biz_to_slug, normalize_wechat_url
@@ -28,6 +29,24 @@ def _sleep_random(min_s: float, max_s: float) -> None:
     delay = random.uniform(lo, hi)
     if delay > 0:
         time.sleep(delay)
+
+
+def _format_lag(seconds: int) -> str:
+    sec = max(0, int(seconds))
+    if sec < 60:
+        return f"{sec}s"
+    mins, _ = divmod(sec, 60)
+    if mins < 60:
+        return f"{mins}m"
+    hours, rem_mins = divmod(mins, 60)
+    if hours < 24:
+        return f"{hours}h{rem_mins}m" if rem_mins else f"{hours}h"
+    days, rem_hours = divmod(hours, 24)
+    return f"{days}d{rem_hours}h" if rem_hours else f"{days}d"
+
+
+def _fmt_shanghai(ts: int) -> str:
+    return datetime.fromtimestamp(ts, tz=TZ_SHANGHAI).strftime("%Y-%m-%d %H:%M")
 
 
 def _extract_ts(mapping: dict[str, Any], *keys: str) -> int | None:
@@ -56,6 +75,8 @@ def sync_account(
     """
     biz = account["biz"]
     name = account["name"]
+    prev_last_synced_at = account.get("last_synced_at")
+    prev_last_error = account.get("last_error")
     book_id = biz_to_mp_wxs(biz)
     logger.info("Syncing account %s (%s -> %s)", name, biz, book_id)
 
@@ -131,8 +152,10 @@ def sync_account(
             review_id=review_id,
         )
         published_at = cover_ts or content.get("publish_time")
+        has_real_pub_time = published_at is not None
+        fetched_at = int(time.time())
         if published_at is None:
-            published_at = int(time.time())
+            published_at = fetched_at
             logger.warning(
                 "[%s] %s missing publish_time; falling back to fetch time %d",
                 name,
@@ -164,7 +187,31 @@ def sync_account(
             fetch_error=None,
         )
         fetched_ok = 1
-        logger.info("Saved article: [%s] %s", name, title)
+        if has_real_pub_time:
+            lag_s = max(0, fetched_at - published_at)
+            lag_note = _format_lag(lag_s)
+            if (
+                not prev_last_error
+                and prev_last_synced_at is not None
+                and int(prev_last_synced_at) > published_at
+            ):
+                min_weread_lag_s = min(int(prev_last_synced_at), fetched_at) - published_at
+                lag_note = f"{lag_note} (weread_lag>={_format_lag(min_weread_lag_s)})"
+            logger.info(
+                "Saved article: [%s] %s | pub=%s fetched=%s lag=%s",
+                name,
+                title,
+                _fmt_shanghai(published_at),
+                _fmt_shanghai(fetched_at),
+                lag_note,
+            )
+        else:
+            logger.info(
+                "Saved article: [%s] %s | pub=unknown fetched=%s lag=unknown",
+                name,
+                title,
+                _fmt_shanghai(fetched_at),
+            )
     except (AuthExpiredError, RateLimitError):
         raise
     except ArticleFetchError as exc:
