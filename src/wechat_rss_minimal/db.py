@@ -118,7 +118,13 @@ class Database:
         sql = """
             SELECT a.*,
                    (SELECT COUNT(*) FROM articles ar
-                    WHERE ar.biz = a.biz AND ar.fetch_status = 'ok') AS article_count
+                    WHERE ar.biz = a.biz AND ar.fetch_status = 'ok') AS article_count,
+                   (SELECT ar.published_at FROM articles ar
+                    WHERE ar.biz = a.biz AND ar.fetch_status = 'ok' AND ar.fetched_at IS NOT NULL
+                    ORDER BY ar.fetched_at DESC, ar.id DESC LIMIT 1) AS latest_published_at,
+                   (SELECT ar.fetched_at FROM articles ar
+                    WHERE ar.biz = a.biz AND ar.fetch_status = 'ok' AND ar.fetched_at IS NOT NULL
+                    ORDER BY ar.fetched_at DESC, ar.id DESC LIMIT 1) AS latest_fetched_at
             FROM accounts a
         """
         if enabled_only:

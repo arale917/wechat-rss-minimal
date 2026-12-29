@@ -508,8 +508,30 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         anonymous = "true" if (not cfg.admin_token and cfg.allow_anonymous_admin) else "false"
         return HTMLResponse(content=ADMIN_UI_HTML.replace("__ANONYMOUS_ADMIN__", anonymous))
 
+    def _attach_article_stats(
+        acc: dict[str, Any], ok_articles: list[dict[str, Any]]
+    ) -> dict[str, Any]:
+        enriched = dict(acc)
+        enriched["article_count"] = len(ok_articles)
+        timed = [a for a in ok_articles if a.get("fetched_at") is not None]
+        if timed:
+            latest = max(timed, key=lambda a: (int(a["fetched_at"]), int(a.get("id") or 0)))
+            enriched["latest_published_at"] = latest.get("published_at")
+            enriched["latest_fetched_at"] = latest.get("fetched_at")
+        else:
+            enriched["latest_published_at"] = None
+            enriched["latest_fetched_at"] = None
+        return enriched
+
     def _format_account(acc: dict[str, Any]) -> dict[str, Any]:
         slug = acc["slug"]
+        latest_pub = acc.get("latest_published_at")
+        latest_fetched = acc.get("latest_fetched_at")
+        latest_lag_seconds = (
+            max(0, int(latest_fetched) - int(latest_pub))
+            if latest_pub is not None and latest_fetched is not None
+            else None
+        )
         return {
             "biz": acc["biz"],
             "slug": slug,
@@ -520,6 +542,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             "article_count": acc.get("article_count", 0),
             "last_synced_at": acc.get("last_synced_at"),
             "last_error": acc.get("last_error") or None,
+            "latest_published_at": latest_pub,
+            "latest_fetched_at": latest_fetched,
+            "latest_lag_seconds": latest_lag_seconds,
             "feed_url": f"{cfg.normalized_feed_base_url}/feed/{slug}.xml",
         }
 
@@ -672,8 +697,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             updated = res
 
         ok_articles = db.list_ok_articles(existing["biz"], limit=cfg.max_feed_items)
-        updated["article_count"] = len(ok_articles)
-        return {"account": _format_account(updated)}
+        return {"account": _format_account(_attach_article_stats(updated, ok_articles))}
 
     @app.delete("/admin/accounts/{slug}", dependencies=[Depends(require_admin)])
     def delete_account_endpoint(slug: str) -> dict[str, Any]:

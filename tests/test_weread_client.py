@@ -191,3 +191,34 @@ def test_probe_account_redacts_all_cookie_values():
     assert report["extracted_publish_time"] == 1735056000
     assert report["resolved_canonical_url"] == "https://mp.weixin.qq.com/s/yvLKiOm_5JBieS0oLN_BMQ"
     assert secret_cookie_val not in str(report)
+
+
+@respx.mock
+def test_transport_error_retries_and_recovers():
+    import pytest
+
+    route = respx.get(WEREAD_COVER_URL).mock(
+        side_effect=[
+            httpx.ConnectError("[Errno -3] Temporary failure in name resolution"),
+            httpx.ConnectError("[Errno -3] Temporary failure in name resolution"),
+            httpx.Response(200, json={"reviewId": "r_recovered_1", "title": "恢复成功"}),
+        ]
+    )
+    with WeReadClient(max_transport_retries=2, retry_backoff_base=0.0) as client:
+        data = client.fetch_mp_cover(cookie="wr_vid=1; wr_skey=2", book_id="MP_WXS_3084135320")
+    assert data["reviewId"] == "r_recovered_1"
+    assert route.call_count == 3
+
+    # Exhausting retries raises the underlying TransportError
+    calls_before = route.call_count
+    route_fail = respx.get(WEREAD_COVER_URL).mock(
+        side_effect=[
+            httpx.ConnectError("[Errno -3] Temporary failure in name resolution"),
+            httpx.ConnectError("[Errno -3] Temporary failure in name resolution"),
+            httpx.ConnectError("[Errno -3] Temporary failure in name resolution"),
+        ]
+    )
+    with WeReadClient(max_transport_retries=2, retry_backoff_base=0.0) as client:
+        with pytest.raises(httpx.ConnectError):
+            client.fetch_mp_cover(cookie="wr_vid=1; wr_skey=2", book_id="MP_WXS_3084135320")
+    assert route_fail.call_count - calls_before == 3

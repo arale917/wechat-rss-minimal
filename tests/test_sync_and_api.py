@@ -778,3 +778,67 @@ def test_sync_logs_publish_to_fetch_lag_and_min_weread_lag(tmp_path: Path, caplo
     assert "fetched=" in saved_logs[0]
     assert "lag=2h" in saved_logs[0]
     assert "weread_lag>=1h30m" in saved_logs[0]
+
+
+def test_admin_accounts_exposes_latest_lag_and_ui_updates(tmp_path: Path):
+    settings = _make_settings(tmp_path, admin_token="lag-ui-token")
+    headers = {"X-Admin-Token": "lag-ui-token"}
+    db = Database(settings.db_path)
+    db.upsert_account("MzA4NDEzNTMyMA==", "MzA4NDEzNTMyMA", "南方周末")
+    db.upsert_article(
+        biz="MzA4NDEzNTMyMA==",
+        guid="g_lag_old",
+        canonical_url="https://mp.weixin.qq.com/s/lag_old",
+        title="旧文",
+        author="作者",
+        published_at=1735000000,
+        raw_meta_json="{}",
+        raw_html="<p>old</p>",
+        clean_html="<p>old</p>",
+        fetch_status="ok",
+    )
+    db.upsert_article(
+        biz="MzA4NDEzNTMyMA==",
+        guid="g_lag_new",
+        canonical_url="https://mp.weixin.qq.com/s/lag_new",
+        title="新文",
+        author="作者",
+        published_at=1735056000,
+        raw_meta_json="{}",
+        raw_html="<p>new</p>",
+        clean_html="<p>new</p>",
+        fetch_status="ok",
+    )
+    with db.connect() as conn:
+        conn.execute(
+            "UPDATE articles SET fetched_at = ? WHERE guid = ?",
+            (1735003600, "g_lag_old"),
+        )
+        conn.execute(
+            "UPDATE articles SET fetched_at = ? WHERE guid = ?",
+            (1735061400, "g_lag_new"),  # lag = 5400s (1h30m)
+        )
+
+    with TestClient(create_app(settings)) as client:
+        listed = client.get("/admin/accounts", headers=headers)
+        assert listed.status_code == 200
+        acc = listed.json()["accounts"][0]
+        assert acc["latest_published_at"] == 1735056000
+        assert acc["latest_fetched_at"] == 1735061400
+        assert acc["latest_lag_seconds"] == 5400
+
+        patched = client.patch(
+            "/admin/accounts/MzA4NDEzNTMyMA",
+            json={"name": "南方周末改名"},
+            headers=headers,
+        )
+        assert patched.status_code == 200
+        p_acc = patched.json()["account"]
+        assert p_acc["latest_published_at"] == 1735056000
+        assert p_acc["latest_fetched_at"] == 1735061400
+        assert p_acc["latest_lag_seconds"] == 5400
+
+        ui = client.get("/admin/ui").text
+        assert "acc-name-btn" in ui
+        assert "formatLag" in ui
+        assert ">改名</button>" not in ui

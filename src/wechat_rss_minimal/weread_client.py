@@ -130,8 +130,17 @@ def _summarize_meta_keys(data: dict[str, Any]) -> dict[str, Any]:
 
 
 class WeReadClient:
-    def __init__(self, client: httpx.Client | None = None, timeout: float = 20.0) -> None:
+    def __init__(
+        self,
+        client: httpx.Client | None = None,
+        timeout: float = 20.0,
+        *,
+        max_transport_retries: int = 2,
+        retry_backoff_base: float = 2.0,
+    ) -> None:
         self._owns_client = client is None
+        self._max_transport_retries = max(0, int(max_transport_retries))
+        self._retry_backoff_base = max(0.0, float(retry_backoff_base))
         self._client = client or httpx.Client(
             timeout=timeout,
             follow_redirects=True,
@@ -204,6 +213,35 @@ class WeReadClient:
             )
         raise WeChatAPIError(f"WeRead {endpoint} error (errCode={errcode}, errMsg={errmsg})")
 
+    def _get_with_retry(
+        self,
+        url: str,
+        *,
+        headers: httpx.Headers,
+        params: dict[str, str] | None = None,
+        endpoint: str,
+    ) -> httpx.Response:
+        """Execute GET with bounded backoff retry on transient transport/DNS errors only."""
+        attempt = 0
+        while True:
+            try:
+                return self._client.get(url, headers=headers, params=params)
+            except httpx.TransportError as exc:
+                if attempt >= self._max_transport_retries:
+                    raise
+                delay = self._retry_backoff_base * (2**attempt)
+                attempt += 1
+                logger.warning(
+                    "WeRead transport error on %s (%s); retrying %d/%d in %.1fs",
+                    endpoint,
+                    exc,
+                    attempt,
+                    self._max_transport_retries,
+                    delay,
+                )
+                if delay > 0:
+                    time.sleep(delay)
+
     def refresh_session(
         self,
         *,
@@ -212,7 +250,11 @@ class WeReadClient:
     ) -> tuple[str, list[str]]:
         """Hit the lightweight shelf page to pick up refreshed Set-Cookie headers."""
         headers = self._build_headers(cookie, accept="text/html,application/xhtml+xml,*/*;q=0.8")
-        resp = self._client.get(WEREAD_RENEWAL_URL, headers=headers)
+        resp = self._get_with_retry(
+            WEREAD_RENEWAL_URL,
+            headers=headers,
+            endpoint="/web/shelf",
+        )
         if resp.status_code == 429:
             raise RateLimitError("WeRead rate limited on /web/shelf (HTTP 429)")
         new_cookie, updated_keys = self._apply_set_cookies(cookie, resp, on_cookie_updated)
@@ -233,7 +275,12 @@ class WeReadClient:
 
         while True:
             headers = self._build_headers(current_cookie, accept=accept)
-            resp = self._client.get(url, headers=headers, params=params)
+            resp = self._get_with_retry(
+                url,
+                headers=headers,
+                params=params,
+                endpoint=endpoint,
+            )
             current_cookie, _ = self._apply_set_cookies(current_cookie, resp, on_cookie_updated)
 
             if resp.status_code == 429:

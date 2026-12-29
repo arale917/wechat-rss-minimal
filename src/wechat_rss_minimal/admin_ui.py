@@ -391,8 +391,38 @@ ADMIN_UI_HTML = """<!doctype html>
       vertical-align: middle;
     }
     th { color: var(--muted); font-weight: 600; font-size: 12px; }
+    th:first-child, td:first-child { padding-left: 0; }
+    th:last-child, td:last-child { padding-right: 0; }
     tr:last-child td { border-bottom: none; }
     .acc-name-row { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; min-height: 24px; }
+    .acc-name-btn {
+      border: none;
+      background: transparent;
+      padding: 2px 5px;
+      margin-left: -5px;
+      border-radius: 6px;
+      font-weight: 700;
+      font-size: 13px;
+      color: var(--text);
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      cursor: pointer;
+    }
+    .acc-name-btn:hover, .acc-name-btn:focus-visible {
+      background: var(--hover-bg);
+      border-color: transparent;
+    }
+    .acc-name-btn .edit-hint {
+      opacity: 0;
+      font-size: 12px;
+      font-weight: 500;
+      color: var(--muted);
+      transition: opacity 0.15s;
+    }
+    .acc-name-btn:hover .edit-hint, .acc-name-btn:focus-visible .edit-hint {
+      opacity: 1;
+    }
     .acc-meta {
       margin-top: 2px;
       color: var(--muted);
@@ -400,7 +430,7 @@ ADMIN_UI_HTML = """<!doctype html>
       white-space: nowrap;
       overflow: hidden;
       text-overflow: ellipsis;
-      max-width: 340px;
+      max-width: 460px;
     }
     .inline-rename-wrap {
       display: flex;
@@ -422,6 +452,7 @@ ADMIN_UI_HTML = """<!doctype html>
       justify-content: flex-end;
       gap: 4px;
     }
+    .row-actions > .ghost:last-child { padding-right: 2px; margin-right: -2px; }
     .freq-select {
       font-size: 12px;
       padding: 4px 6px;
@@ -753,6 +784,19 @@ function formatRelativeSync(ts) {
   return ago === "刚刚" ? "刚刚同步" : `${ago}同步`;
 }
 
+function formatLag(seconds) {
+  const s = Math.max(0, Math.floor(Number(seconds) || 0));
+  if (s < 60) return `${s}秒`;
+  const mins = Math.floor(s / 60);
+  if (mins < 60) return `${mins}分钟`;
+  const hours = Math.floor(mins / 60);
+  const remMins = mins % 60;
+  if (hours < 24) return `${hours}小时${remMins ? `${remMins}分` : ""}`;
+  const days = Math.floor(hours / 24);
+  const remHours = hours % 24;
+  return `${days}天${remHours ? `${remHours}小时` : ""}`;
+}
+
 function formatIntervalNum(val) {
   const n = Number(val);
   return Number.isFinite(n) ? String(n) : "6";
@@ -1078,16 +1122,18 @@ function renderAccountsTable() {
       `
       : `
         <div class="acc-name-row">
-          <strong>${escapeHtml(a.name)}</strong>
-          <button type="button" class="ghost sm" data-rename-slug="${escapeHtml(a.slug)}">改名</button>
+          <button type="button" class="acc-name-btn" data-rename-slug="${escapeHtml(a.slug)}" title="点击修改公众号名称"><span>${escapeHtml(a.name)}</span><span class="edit-hint" aria-hidden="true">✎</span></button>
           ${errBadge}
         </div>
       `;
     const syncText = formatRelativeSync(a.last_synced_at);
     const syncTitle = a.last_synced_at ? `最近同步：${formatTs(a.last_synced_at)}` : "尚未执行过同步";
+    const lagHtml = (a.latest_lag_seconds !== null && a.latest_lag_seconds !== undefined)
+      ? ` · <span title="${escapeHtml(`最近文章发布于 ${formatTs(a.latest_published_at)}，抓取于 ${formatTs(a.latest_fetched_at)}`)}">延迟 ${escapeHtml(formatLag(a.latest_lag_seconds))}</span>`
+      : "";
     const metaHtml = `
       <div class="acc-meta">
-        <span title="${escapeHtml(syncTitle)}">${escapeHtml(syncText)}</span>
+        <span title="${escapeHtml(syncTitle)}">${escapeHtml(syncText)}</span>${lagHtml}
         ·
         <span class="mono" title="${escapeHtml(a.biz)}">${escapeHtml(truncateBiz(a.biz))}</span>
       </div>
@@ -1584,7 +1630,8 @@ document.addEventListener("click", async (e) => {
     return;
   }
 
-  const renameSlug = target.getAttribute("data-rename-slug");
+  const renameTrigger = target.closest("[data-rename-slug]");
+  const renameSlug = renameTrigger ? renameTrigger.getAttribute("data-rename-slug") : null;
   if (renameSlug) {
     confirmDeleteSlug = null;
     editingSlug = renameSlug;
