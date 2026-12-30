@@ -723,7 +723,7 @@ def test_sync_logs_publish_to_fetch_lag_and_min_weread_lag(tmp_path: Path, caplo
     import logging
     import time
 
-    from wechat_rss_minimal.sync import _format_lag
+    from wechat_rss_minimal.sync import _format_interval_label, _format_lag
 
     assert _format_lag(45) == "45s"
     assert _format_lag(900) == "15m"
@@ -731,6 +731,12 @@ def test_sync_logs_publish_to_fetch_lag_and_min_weread_lag(tmp_path: Path, caplo
     assert _format_lag(90000) == "1d1h"
 
     settings = _make_settings(tmp_path)
+    assert _format_interval_label({"sync_interval_hours": 2.0}, settings) == "2h(custom)"
+    assert _format_interval_label({"sync_interval_hours": 1.5}, settings) == "1.5h(custom)"
+    assert (
+        _format_interval_label({}, settings.model_copy(update={"sync_interval_hours": 4.0}))
+        == "4h(default)"
+    )
     db = Database(settings.db_path)
     db.set_auth("wr_vid=1; wr_skey=k1; wr_rt=r1")
     db.upsert_account("MzA4NDEzNTMyMA==", "MzA4NDEzNTMyMA", "南方周末")
@@ -778,6 +784,7 @@ def test_sync_logs_publish_to_fetch_lag_and_min_weread_lag(tmp_path: Path, caplo
     assert "fetched=" in saved_logs[0]
     assert "lag=2h" in saved_logs[0]
     assert "weread_lag>=1h30m" in saved_logs[0]
+    assert "interval=6h(default)" in saved_logs[0]
 
 
 def test_admin_accounts_exposes_latest_lag_and_ui_updates(tmp_path: Path):

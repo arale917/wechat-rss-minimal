@@ -49,6 +49,13 @@ def _fmt_shanghai(ts: int) -> str:
     return datetime.fromtimestamp(ts, tz=TZ_SHANGHAI).strftime("%Y-%m-%d %H:%M")
 
 
+def _format_interval_label(account: dict[str, Any], settings: Settings) -> str:
+    custom = account.get("sync_interval_hours")
+    if custom is not None:
+        return f"{float(custom):g}h(custom)"
+    return f"{float(settings.sync_interval_hours):g}h(default)"
+
+
 def _extract_ts(mapping: dict[str, Any], *keys: str) -> int | None:
     for key in keys:
         val = mapping.get(key)
@@ -187,6 +194,7 @@ def sync_account(
             fetch_error=None,
         )
         fetched_ok = 1
+        interval_label = _format_interval_label(account, settings)
         if has_real_pub_time:
             lag_s = max(0, fetched_at - published_at)
             lag_note = _format_lag(lag_s)
@@ -198,19 +206,21 @@ def sync_account(
                 min_weread_lag_s = min(int(prev_last_synced_at), fetched_at) - published_at
                 lag_note = f"{lag_note} (weread_lag>={_format_lag(min_weread_lag_s)})"
             logger.info(
-                "Saved article: [%s] %s | pub=%s fetched=%s lag=%s",
+                "Saved article: [%s] %s | pub=%s fetched=%s lag=%s interval=%s",
                 name,
                 title,
                 _fmt_shanghai(published_at),
                 _fmt_shanghai(fetched_at),
                 lag_note,
+                interval_label,
             )
         else:
             logger.info(
-                "Saved article: [%s] %s | pub=unknown fetched=%s lag=unknown",
+                "Saved article: [%s] %s | pub=unknown fetched=%s lag=unknown interval=%s",
                 name,
                 title,
                 _fmt_shanghai(fetched_at),
+                interval_label,
             )
     except (AuthExpiredError, RateLimitError):
         raise

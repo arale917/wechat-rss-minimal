@@ -326,6 +326,11 @@ def sync(
     _setup_logging(verbose)
     settings = _get_settings()
     db = Database(settings.db_path)
+    overrides = db.get_runtime_settings()
+    if "sync_interval_hours" in overrides:
+        settings = settings.model_copy(
+            update={"sync_interval_hours": float(overrides["sync_interval_hours"])}
+        )
     with WeReadClient() as client:
         summary = sync_all(db, client, settings, only_slug=slug)
     typer.echo(json.dumps(summary, ensure_ascii=False, indent=2))

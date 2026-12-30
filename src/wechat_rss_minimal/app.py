@@ -713,8 +713,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         created_acc = db.upsert_account(biz=biz, slug=slug, name=name, category=category)
         sync_result: dict[str, Any] | None = None
         if payload.sync_now:
-            with WeReadClient() as client:
-                sync_result = await asyncio.to_thread(sync_all, db, client, cfg, only_slug=slug)
+            sync_result = await _run_sync_locked(only_slug=slug)
         ok_articles = db.list_ok_articles(biz, limit=cfg.max_feed_items)
         created_acc["article_count"] = len(ok_articles)
         return {
