@@ -1,5 +1,5 @@
-/* Arale Studio Theme — Terracotta Studio (terracotta-studio) */
-/* Seed Accent: #C2410C · Paired :root (Light) + .dark (Dark) */
+/* Arale Studio Theme — Swiss Docs (swiss-docs) */
+/* Seed Accent: #1D4ED8 · Paired :root (Light) + .dark (Dark) */
 :root {
   color-scheme: light;
   --brand-bg: #F5F5F4;
@@ -7,7 +7,7 @@
   --brand-border: #DEDCD8;
   --brand-text: #1C1A17;
   --brand-text-muted: #69655D;
-  --brand-accent: #C03F0C;
+  --brand-accent: #1C4CCE;
   --brand-accent-fg: #FFFFFF;
   --brand-success: #15803D;
   --brand-warning: #B45309;
@@ -24,7 +24,7 @@
   --brand-border: #3A3731;
   --brand-text: #F4F3F1;
   --brand-text-muted: #AEAAA3;
-  --brand-accent: #F15D22;
+  --brand-accent: #597FE8;
   --brand-accent-fg: #0F0F10;
   --brand-success: #4ADE80;
   --brand-warning: #FBBF24;
