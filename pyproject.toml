@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "wechat-rss-minimal"
-version = "0.2.0"
+version = "0.3.0"
 description = "Minimal, low-attack-surface WeChat Official Account to RSS/OPML service for Miniflux."
 readme = "README.md"
 license = { text = "MIT" }
