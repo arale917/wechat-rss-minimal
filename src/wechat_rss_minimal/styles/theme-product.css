@@ -1,0 +1,34 @@
+/* Arale Studio Theme — Terracotta Studio (terracotta-studio) */
+/* Seed Accent: #C2410C · Paired :root (Light) + .dark (Dark) */
+:root {
+  color-scheme: light;
+  --brand-bg: #F5F5F4;
+  --brand-surface: #FFFFFF;
+  --brand-border: #DEDCD8;
+  --brand-text: #1C1A17;
+  --brand-text-muted: #69655D;
+  --brand-accent: #C03F0C;
+  --brand-accent-fg: #FFFFFF;
+  --brand-success: #15803D;
+  --brand-warning: #B45309;
+  --brand-danger: #B91C1C;
+  --brand-shadow-surface: none;
+  --brand-surface-border: #DEDCD8;
+}
+
+/* Dark Mode — toggle via <html class="dark"> */
+.dark {
+  color-scheme: dark;
+  --brand-bg: #10100E;
+  --brand-surface: #1B1A18;
+  --brand-border: #3A3731;
+  --brand-text: #F4F3F1;
+  --brand-text-muted: #AEAAA3;
+  --brand-accent: #F15D22;
+  --brand-accent-fg: #0F0F10;
+  --brand-success: #4ADE80;
+  --brand-warning: #FBBF24;
+  --brand-danger: #F87171;
+  --brand-shadow-surface: none;
+  --brand-surface-border: #3A3731;
+}

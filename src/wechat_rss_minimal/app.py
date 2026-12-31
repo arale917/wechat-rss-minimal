@@ -16,7 +16,7 @@ from fastapi import Depends, FastAPI, Header, HTTPException, Request, Response
 from fastapi.responses import HTMLResponse, JSONResponse
 from pydantic import BaseModel
 
-from wechat_rss_minimal.admin_ui import ADMIN_UI_HTML
+from wechat_rss_minimal.admin_ui import render_admin_ui
 from wechat_rss_minimal.config import TZ_SHANGHAI, Settings
 from wechat_rss_minimal.db import Database
 from wechat_rss_minimal.rss import compute_feed_etag, render_opml, render_rss
@@ -574,9 +574,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         return Response(content=xml_body, media_type="application/xml; charset=utf-8")
 
     @app.get("/admin/ui")
-    def admin_ui() -> HTMLResponse:
-        anonymous = "true" if (not cfg.admin_token and cfg.allow_anonymous_admin) else "false"
-        return HTMLResponse(content=ADMIN_UI_HTML.replace("__ANONYMOUS_ADMIN__", anonymous))
+    def admin_ui(request: Request) -> HTMLResponse:
+        anonymous = not cfg.admin_token and cfg.allow_anonymous_admin
+        is_local = (request.url.hostname or "").lower() in {"localhost", "127.0.0.1"}
+        foundry_mode = is_local and request.query_params.get("foundry") == "1"
+        return HTMLResponse(
+            content=render_admin_ui(anonymous_admin=anonymous, foundry_mode=foundry_mode)
+        )
 
     def _attach_article_stats(
         acc: dict[str, Any], ok_articles: list[dict[str, Any]]

@@ -951,3 +951,24 @@ def test_batch_import_auto_sync_queues_only_zero_article_accounts(tmp_path: Path
     assert db.get_account_by_biz(biz_brand_new)["name"] == "全新导入号"
     assert len(db.list_ok_articles(biz_zero_art)) == 1
     assert len(db.list_ok_articles(biz_brand_new)) == 1
+
+
+def test_admin_ui_foundry_mode_is_opt_in(tmp_path: Path) -> None:
+    db_path = str(tmp_path / "test.db")
+    settings = Settings(db_path=db_path, admin_token="secret-token")
+
+    with TestClient(create_app(settings)) as client:
+        default_html = client.get("http://localhost:8090/admin/ui").text
+        assert "--brand-bg:" in default_html
+        assert "foundry-bridge.js" not in default_html
+        assert "fonts.googleapis.com" not in default_html
+
+        remote_foundry_html = client.get("http://nas.local:8090/admin/ui?foundry=1").text
+        assert "foundry-bridge.js" not in remote_foundry_html
+        assert "fonts.googleapis.com" not in remote_foundry_html
+
+        foundry_html = client.get("http://localhost:8090/admin/ui?foundry=1").text
+        assert "--brand-bg:" in foundry_html
+        assert "http://localhost:3000/foundry-bridge.js" in foundry_html
+        assert "window.self !== window.top" in foundry_html
+        assert "fonts.googleapis.com" in foundry_html

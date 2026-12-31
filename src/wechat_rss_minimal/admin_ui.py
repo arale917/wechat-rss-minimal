@@ -1,136 +1,125 @@
 # ruff: noqa: E501
 from __future__ import annotations
 
-ADMIN_UI_HTML = """<!doctype html>
+from pathlib import Path
+
+_STYLES_DIR = Path(__file__).resolve().parent / "styles"
+_BRAND_CORE_PATH = _STYLES_DIR / "brand-core.css"
+_THEME_PRODUCT_PATH = _STYLES_DIR / "theme-product.css"
+
+_FOUNDRY_HEAD_SNIPPET = """  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,400;9..144,500;9..144,600;9..144,700&family=DM+Sans:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" />
+  <script>
+    if ((location.hostname === "localhost" || location.hostname === "127.0.0.1") && window.self !== window.top) {
+      var s = document.createElement("script");
+      s.src = "http://localhost:3000/foundry-bridge.js";
+      document.head.appendChild(s);
+    }
+  </script>"""
+
+
+def _load_styles_css() -> str:
+    brand_core = _BRAND_CORE_PATH.read_text(encoding="utf-8")
+    theme_css = _THEME_PRODUCT_PATH.read_text(encoding="utf-8")
+    return f"{brand_core}\n\n{theme_css}"
+
+
+_CACHED_STYLES_CSS = _load_styles_css()
+
+_ADMIN_UI_TEMPLATE = """<!doctype html>
 <html lang="zh-CN">
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>wechat-rss-minimal</title>
+<!-- __FOUNDRY_HEAD__ -->
   <script>
     (function () {
       try {
         var saved = localStorage.getItem("wechat_rss_theme");
         if (saved === "light" || saved === "dark") {
           document.documentElement.dataset.theme = saved;
+          document.documentElement.classList.toggle("dark", saved === "dark");
+        } else if (window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches) {
+          document.documentElement.classList.add("dark");
         }
       } catch (_) {}
     })();
   </script>
   <style>
+/* __BRAND_DNA_AND_THEME__ */
+
+    /* Variable bridge: existing admin UI tokens -> Brand DNA & product theme */
     :root {
-      color-scheme: light;
-      --bg: #f6f8fa;
-      --card: #ffffff;
-      --input-bg: #ffffff;
-      --hover-bg: #f3f4f6;
-      --box-bg: #f8fafc;
-      --text: #1f2328;
-      --muted: #656d76;
-      --border: #d8dee4;
-      --border-hover: #afb8c1;
-      --border-soft: #eaeef2;
-      --dot-idle: #8c959f;
-      --primary: #0969da;
-      --primary-hover: #0550ae;
-      --primary-soft: #eff6ff;
-      --primary-ring: rgba(9, 105, 218, 0.14);
-      --ok: #1a7f37;
-      --ok-bg: #dafbe1;
-      --ok-border: #82e596;
-      --warn: #9a6700;
-      --warn-dot: #d4a72c;
-      --warn-bg: #fff8c5;
-      --warn-border: #e5c65b;
-      --err: #cf222e;
-      --err-bg: #ffebe9;
-      --err-border: #ff9c9d;
-      --backdrop: rgba(31, 35, 40, 0.45);
-      --shadow: 0 1px 2px rgba(31, 35, 40, 0.04);
-      --shadow-lg: 0 16px 40px rgba(31, 35, 40, 0.16);
-      --toast-bg: #1f2328;
-      --toast-text: #ffffff;
-      --toast-border: #32383f;
+      --bg: var(--brand-bg);
+      --card: var(--brand-surface);
+      --input-bg: var(--brand-surface);
+      --hover-bg: color-mix(in srgb, var(--brand-text) 5%, var(--brand-surface));
+      --box-bg: color-mix(in srgb, var(--brand-text) 3%, var(--brand-bg));
+      --text: var(--brand-text);
+      --muted: var(--brand-text-muted);
+      --border: var(--brand-border);
+      --border-hover: color-mix(in srgb, var(--brand-text) 28%, var(--brand-border));
+      --border-soft: color-mix(in srgb, var(--brand-border) 62%, transparent);
+      --dot-idle: color-mix(in srgb, var(--brand-text-muted) 72%, transparent);
+      --primary: var(--brand-accent);
+      --primary-hover: color-mix(in srgb, var(--brand-accent) 88%, #000000);
+      --primary-soft: color-mix(in srgb, var(--brand-accent) 12%, transparent);
+      --primary-ring: color-mix(in srgb, var(--brand-accent) 22%, transparent);
+      --ok: var(--brand-success);
+      --ok-bg: color-mix(in srgb, var(--brand-success) 13%, transparent);
+      --ok-border: color-mix(in srgb, var(--brand-success) 38%, transparent);
+      --warn: var(--brand-warning);
+      --warn-dot: var(--brand-warning);
+      --warn-bg: color-mix(in srgb, var(--brand-warning) 13%, transparent);
+      --warn-border: color-mix(in srgb, var(--brand-warning) 38%, transparent);
+      --err: var(--brand-danger);
+      --err-bg: color-mix(in srgb, var(--brand-danger) 12%, transparent);
+      --err-border: color-mix(in srgb, var(--brand-danger) 38%, transparent);
+      --backdrop: color-mix(in srgb, var(--brand-text) 42%, transparent);
+      --shadow: var(--brand-shadow-surface);
+      --shadow-lg: 0 16px 40px color-mix(in srgb, var(--brand-text) 16%, transparent);
+      --toast-bg: var(--brand-text);
+      --toast-text: var(--brand-surface);
+      --toast-border: color-mix(in srgb, var(--brand-text) 85%, var(--brand-border));
     }
     @media (prefers-color-scheme: dark) {
-      :root:not([data-theme="light"]) {
-        color-scheme: dark;
-        --bg: #0d1117;
-        --card: #161b22;
-        --input-bg: #0d1117;
-        --hover-bg: #21262d;
-        --box-bg: #1c2128;
-        --text: #e6edf3;
-        --muted: #8b949e;
-        --border: #30363d;
-        --border-hover: #484f58;
-        --border-soft: #21262d;
-        --dot-idle: #6e7681;
-        --primary: #2f81f7;
-        --primary-hover: #4493f8;
-        --primary-soft: rgba(47, 129, 247, 0.14);
-        --primary-ring: rgba(47, 129, 247, 0.28);
-        --ok: #3fb950;
-        --ok-bg: rgba(46, 160, 67, 0.15);
-        --ok-border: rgba(63, 185, 80, 0.45);
-        --warn: #d29922;
-        --warn-dot: #d29922;
-        --warn-bg: rgba(187, 128, 9, 0.16);
-        --warn-border: rgba(210, 153, 34, 0.45);
-        --err: #f85149;
-        --err-bg: rgba(248, 81, 73, 0.15);
-        --err-border: rgba(248, 81, 73, 0.45);
+      :root:not([data-theme="light"]):not([data-foundry-mode="light"]) {
+        --input-bg: var(--brand-bg);
+        --primary-hover: color-mix(in srgb, var(--brand-accent) 88%, #ffffff);
+        --ok-bg: color-mix(in srgb, var(--brand-success) 15%, transparent);
+        --warn-bg: color-mix(in srgb, var(--brand-warning) 16%, transparent);
+        --err-bg: color-mix(in srgb, var(--brand-danger) 15%, transparent);
         --backdrop: rgba(1, 4, 9, 0.65);
-        --shadow: 0 1px 2px rgba(1, 4, 9, 0.35);
         --shadow-lg: 0 16px 40px rgba(1, 4, 9, 0.6);
-        --toast-bg: #21262d;
-        --toast-text: #e6edf3;
-        --toast-border: #3d444d;
+        --toast-bg: color-mix(in srgb, var(--brand-surface) 92%, #ffffff);
+        --toast-text: var(--brand-text);
+        --toast-border: var(--brand-border);
       }
     }
-    html[data-theme="dark"] {
-      color-scheme: dark;
-      --bg: #0d1117;
-      --card: #161b22;
-      --input-bg: #0d1117;
-      --hover-bg: #21262d;
-      --box-bg: #1c2128;
-      --text: #e6edf3;
-      --muted: #8b949e;
-      --border: #30363d;
-      --border-hover: #484f58;
-      --border-soft: #21262d;
-      --dot-idle: #6e7681;
-      --primary: #2f81f7;
-      --primary-hover: #4493f8;
-      --primary-soft: rgba(47, 129, 247, 0.14);
-      --primary-ring: rgba(47, 129, 247, 0.28);
-      --ok: #3fb950;
-      --ok-bg: rgba(46, 160, 67, 0.15);
-      --ok-border: rgba(63, 185, 80, 0.45);
-      --warn: #d29922;
-      --warn-dot: #d29922;
-      --warn-bg: rgba(187, 128, 9, 0.16);
-      --warn-border: rgba(210, 153, 34, 0.45);
-      --err: #f85149;
-      --err-bg: rgba(248, 81, 73, 0.15);
-      --err-border: rgba(248, 81, 73, 0.45);
+    html[data-theme="dark"]:not([data-foundry-mode="light"]),
+    html.dark {
+      --input-bg: var(--brand-bg);
+      --primary-hover: color-mix(in srgb, var(--brand-accent) 88%, #ffffff);
+      --ok-bg: color-mix(in srgb, var(--brand-success) 15%, transparent);
+      --warn-bg: color-mix(in srgb, var(--brand-warning) 16%, transparent);
+      --err-bg: color-mix(in srgb, var(--brand-danger) 15%, transparent);
       --backdrop: rgba(1, 4, 9, 0.65);
-      --shadow: 0 1px 2px rgba(1, 4, 9, 0.35);
       --shadow-lg: 0 16px 40px rgba(1, 4, 9, 0.6);
-      --toast-bg: #21262d;
-      --toast-text: #e6edf3;
-      --toast-border: #3d444d;
+      --toast-bg: color-mix(in srgb, var(--brand-surface) 92%, #ffffff);
+      --toast-text: var(--brand-text);
+      --toast-border: var(--brand-border);
     }
 
     * { box-sizing: border-box; }
     body {
       margin: 0;
       padding: 20px 16px 64px;
-      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "PingFang SC", "Microsoft YaHei", sans-serif;
+      font-family: var(--font-body);
       background: var(--bg);
       color: var(--text);
-      line-height: 1.5;
+      line-height: var(--brand-leading-body);
       -webkit-font-smoothing: antialiased;
     }
     .wrap { max-width: 820px; margin: 0 auto; }
@@ -151,9 +140,10 @@ ADMIN_UI_HTML = """<!doctype html>
       flex-wrap: wrap;
     }
     .brand h1 {
-      font-size: 19px;
-      font-weight: 700;
-      letter-spacing: -0.01em;
+      font-family: var(--font-heading);
+      font-size: 22px;
+      font-weight: var(--brand-heading-weight);
+      letter-spacing: var(--brand-heading-tracking);
       margin: 0;
     }
     .brand span {
@@ -180,7 +170,7 @@ ADMIN_UI_HTML = """<!doctype html>
       font-size: 12px;
       font-weight: 500;
       cursor: pointer;
-      transition: background 0.15s, border-color 0.15s;
+      transition: background var(--brand-duration) var(--brand-ease), border-color var(--brand-duration) var(--brand-ease);
     }
     .pill:hover { background: var(--hover-bg); border-color: var(--border-hover); }
     .dot {
@@ -201,7 +191,7 @@ ADMIN_UI_HTML = """<!doctype html>
       width: 30px;
       height: 30px;
       padding: 0;
-      border-radius: 8px;
+      border-radius: var(--brand-radius-control);
       font-size: 14px;
       line-height: 1;
     }
@@ -209,11 +199,11 @@ ADMIN_UI_HTML = """<!doctype html>
     /* Cards & Banners */
     .card {
       background: var(--card);
-      border: 1px solid var(--border);
-      border-radius: 12px;
-      padding: 16px 20px;
-      margin-bottom: 14px;
-      box-shadow: var(--shadow);
+      border: var(--brand-border-width) solid var(--brand-surface-border);
+      border-radius: var(--brand-radius-card);
+      padding: var(--brand-card-padding);
+      margin-bottom: var(--brand-gap);
+      box-shadow: var(--brand-shadow-surface);
     }
     .card-head {
       display: flex;
@@ -224,8 +214,10 @@ ADMIN_UI_HTML = """<!doctype html>
       margin-bottom: 10px;
     }
     .card-head h2 {
-      font-size: 15px;
-      font-weight: 600;
+      font-family: var(--font-heading);
+      font-size: 16px;
+      font-weight: var(--brand-heading-weight);
+      letter-spacing: var(--brand-heading-tracking);
       margin: 0;
     }
     .banner {
@@ -235,10 +227,10 @@ ADMIN_UI_HTML = """<!doctype html>
       gap: 10px;
       flex-wrap: wrap;
       padding: 10px 14px;
-      border-radius: 10px;
-      border: 1px solid var(--border);
+      border-radius: var(--brand-radius-card);
+      border: var(--brand-border-width) solid var(--border);
       background: var(--card);
-      margin-bottom: 14px;
+      margin-bottom: var(--brand-gap);
       font-size: 13px;
     }
     .banner.warn { background: var(--warn-bg); border-color: var(--warn-border); }
@@ -258,13 +250,13 @@ ADMIN_UI_HTML = """<!doctype html>
       width: 100%;
       padding: 8px 11px;
       border: 1px solid var(--border);
-      border-radius: 8px;
+      border-radius: var(--brand-radius-control);
       font-size: 14px;
       background: var(--input-bg);
       color: var(--text);
       font-family: inherit;
       outline: none;
-      transition: border-color 0.15s, box-shadow 0.15s;
+      transition: border-color var(--brand-duration) var(--brand-ease), box-shadow var(--brand-duration) var(--brand-ease);
     }
     input[type="text"]:focus,
     input[type="password"]:focus,
@@ -289,20 +281,21 @@ ADMIN_UI_HTML = """<!doctype html>
     button {
       padding: 7px 13px;
       border: 1px solid var(--border);
-      border-radius: 8px;
+      border-radius: var(--brand-radius-control);
       background: var(--card);
       color: var(--text);
+      font-family: inherit;
       font-size: 13px;
       font-weight: 600;
       cursor: pointer;
       white-space: nowrap;
-      transition: background 0.15s, border-color 0.15s, color 0.15s;
+      transition: background var(--brand-duration) var(--brand-ease), border-color var(--brand-duration) var(--brand-ease), color var(--brand-duration) var(--brand-ease);
     }
     button:hover { background: var(--hover-bg); border-color: var(--border-hover); }
     button.primary {
       background: var(--primary);
       border-color: var(--primary);
-      color: #ffffff;
+      color: var(--brand-accent-fg);
     }
     button.primary:hover { background: var(--primary-hover); border-color: var(--primary-hover); }
     button.danger {
@@ -320,7 +313,7 @@ ADMIN_UI_HTML = """<!doctype html>
     }
     button.ghost:hover { background: var(--hover-bg); color: var(--text); border-color: transparent; }
     button.ghost.danger-text:hover { color: var(--err); background: var(--err-bg); }
-    button.sm { padding: 4px 9px; font-size: 12px; border-radius: 6px; }
+    button.sm { padding: 4px 9px; font-size: 12px; border-radius: var(--brand-radius-control); }
     button:disabled { opacity: 0.55; cursor: not-allowed; }
 
     .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
@@ -334,7 +327,7 @@ ADMIN_UI_HTML = """<!doctype html>
     }
     .muted { color: var(--muted); font-size: 12px; }
     .mono {
-      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      font-family: var(--font-mono);
       font-size: 12px;
       word-break: break-all;
     }
@@ -344,8 +337,8 @@ ADMIN_UI_HTML = """<!doctype html>
     .box {
       margin-top: 12px;
       padding: 11px 14px;
-      border-radius: 10px;
-      border: 1px solid var(--border);
+      border-radius: var(--brand-radius-card);
+      border: var(--brand-border-width) solid var(--border);
       background: var(--box-bg);
       font-size: 13px;
     }
@@ -360,7 +353,7 @@ ADMIN_UI_HTML = """<!doctype html>
       margin-top: 10px;
       background: var(--input-bg);
       border: 1px solid var(--border);
-      border-radius: 8px;
+      border-radius: var(--brand-radius-control);
       padding: 7px 10px;
       flex-wrap: wrap;
     }
@@ -372,6 +365,7 @@ ADMIN_UI_HTML = """<!doctype html>
       border-radius: 999px;
       font-size: 11px;
       font-weight: 600;
+      font-variant-numeric: tabular-nums;
       border: 1px solid var(--border);
       background: var(--card);
       color: var(--text);
@@ -400,7 +394,7 @@ ADMIN_UI_HTML = """<!doctype html>
       background: transparent;
       padding: 2px 5px;
       margin-left: -5px;
-      border-radius: 6px;
+      border-radius: var(--brand-radius-control);
       font-weight: 700;
       font-size: 13px;
       color: var(--text);
@@ -427,6 +421,7 @@ ADMIN_UI_HTML = """<!doctype html>
       margin-top: 2px;
       color: var(--muted);
       font-size: 12px;
+      font-variant-numeric: tabular-nums;
       white-space: nowrap;
       overflow: hidden;
       text-overflow: ellipsis;
@@ -443,8 +438,8 @@ ADMIN_UI_HTML = """<!doctype html>
       padding: 3px 8px !important;
       font-size: 13px !important;
     }
-    .col-freq { width: 112px; text-align: center; }
-    .col-count { width: 72px; text-align: center; }
+    .col-freq { width: 112px; text-align: center; font-variant-numeric: tabular-nums; }
+    .col-count { width: 72px; text-align: center; font-variant-numeric: tabular-nums; }
     .col-act { width: 204px; text-align: right; white-space: nowrap; }
     .row-actions {
       display: inline-flex;
@@ -454,10 +449,11 @@ ADMIN_UI_HTML = """<!doctype html>
     }
     .row-actions > .ghost:last-child { padding-right: 2px; margin-right: -2px; }
     .freq-select {
+      font-family: inherit;
       font-size: 12px;
       padding: 4px 6px;
       border: 1px solid var(--border);
-      border-radius: 6px;
+      border-radius: var(--brand-radius-control);
       background: var(--input-bg);
       color: var(--text);
       cursor: pointer;
@@ -489,6 +485,7 @@ ADMIN_UI_HTML = """<!doctype html>
       gap: 6px;
       padding: 4px 8px 0;
       font-size: 12px;
+      font-variant-numeric: tabular-nums;
       color: var(--muted);
       text-align: center;
       flex-wrap: wrap;
@@ -511,8 +508,8 @@ ADMIN_UI_HTML = """<!doctype html>
       max-height: 90vh;
       overflow-y: auto;
       background: var(--card);
-      border: 1px solid var(--border);
-      border-radius: 14px;
+      border: var(--brand-border-width) solid var(--brand-surface-border);
+      border-radius: calc(var(--brand-radius-card) + 4px);
       box-shadow: var(--shadow-lg);
       padding: 18px 20px 20px;
     }
@@ -522,7 +519,13 @@ ADMIN_UI_HTML = """<!doctype html>
       align-items: center;
       margin-bottom: 14px;
     }
-    .modal-head h2 { margin: 0; font-size: 16px; }
+    .modal-head h2 {
+      margin: 0;
+      font-family: var(--font-heading);
+      font-size: 17px;
+      font-weight: var(--brand-heading-weight);
+      letter-spacing: var(--brand-heading-tracking);
+    }
     .form-grid {
       display: grid;
       grid-template-columns: 1fr 1fr;
@@ -555,7 +558,7 @@ ADMIN_UI_HTML = """<!doctype html>
     .toast {
       pointer-events: auto;
       padding: 9px 14px;
-      border-radius: 9px;
+      border-radius: var(--brand-radius-control);
       font-size: 13px;
       font-weight: 500;
       background: var(--toast-bg);
@@ -836,13 +839,17 @@ function updateThemeButton() {
 $("themeToggleBtn").addEventListener("click", () => {
   const next = getEffectiveTheme() === "dark" ? "light" : "dark";
   document.documentElement.dataset.theme = next;
+  document.documentElement.classList.toggle("dark", next === "dark");
   try { localStorage.setItem(THEME_KEY, next); } catch (_) {}
   updateThemeButton();
 });
 
 if (window.matchMedia) {
   window.matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => {
-    if (!document.documentElement.dataset.theme) updateThemeButton();
+    if (!document.documentElement.dataset.theme && !document.documentElement.dataset.foundryMode) {
+      document.documentElement.classList.toggle("dark", getEffectiveTheme() === "dark");
+      updateThemeButton();
+    }
   });
 }
 updateThemeButton();
@@ -1791,3 +1798,16 @@ if (ANONYMOUS_ADMIN) {
 </body>
 </html>
 """
+
+
+def render_admin_ui(*, anonymous_admin: bool, foundry_mode: bool = False) -> str:
+    styles_css = _load_styles_css() if foundry_mode else _CACHED_STYLES_CSS
+    foundry_head = _FOUNDRY_HEAD_SNIPPET if foundry_mode else ""
+    return (
+        _ADMIN_UI_TEMPLATE.replace("<!-- __FOUNDRY_HEAD__ -->", foundry_head)
+        .replace("/* __BRAND_DNA_AND_THEME__ */", styles_css)
+        .replace("__ANONYMOUS_ADMIN__", "true" if anonymous_admin else "false")
+    )
+
+
+ADMIN_UI_HTML = render_admin_ui(anonymous_admin=False, foundry_mode=False)
